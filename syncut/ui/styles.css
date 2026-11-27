@@ -100,6 +100,7 @@ html[dir="rtl"] .path-input { text-align: right; }
 
 /* ---------------------------------------------------------------- layout */
 main { max-width: 1180px; margin: 0 auto; padding: 34px 24px 120px; outline: none; }
+main:focus, main:focus-visible { outline: none; }  /* focus moves here on each screen change; no ring around the page */
 .stack { display: grid; gap: 20px; }
 .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .spread { justify-content: space-between; }

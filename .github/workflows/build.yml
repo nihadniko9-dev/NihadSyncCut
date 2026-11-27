@@ -12,7 +12,9 @@ permissions:
 
 env:
   # LGPL, shared-library FFmpeg build (no GPL or non-free parts) from BtbN/FFmpeg-Builds.
-  FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-lgpl-shared-7.1.zip
+  # Asset names follow the FFmpeg release branch (n8.1, n9.0 ...), so the oldest
+  # stable branch still published is looked up at build time.
+  FFMPEG_ASSET: '^ffmpeg-n[0-9.]+-latest-win64-lgpl-shared-[0-9.]+\.zip$'
 
 jobs:
   windows:
@@ -30,8 +32,15 @@ jobs:
 
       - name: Get FFmpeg (LGPL)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          Invoke-WebRequest $env:FFMPEG_URL -OutFile ffmpeg.zip
+          $names = gh release view latest -R BtbN/FFmpeg-Builds --json assets --jq '.assets[].name'
+          $asset = $names | Where-Object { $_ -match $env:FFMPEG_ASSET } |
+            Sort-Object { [version](($_ -split '-')[1].TrimStart('n')) } | Select-Object -First 1
+          if (-not $asset) { throw "No LGPL shared Windows build found in BtbN/FFmpeg-Builds." }
+          Write-Host "Using $asset"
+          gh release download latest -R BtbN/FFmpeg-Builds -p $asset -O ffmpeg.zip
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-download
           $bin = (Get-ChildItem ffmpeg-download -Directory | Select-Object -First 1).FullName + '\bin'
           New-Item -ItemType Directory ffmpeg-bin | Out-Null

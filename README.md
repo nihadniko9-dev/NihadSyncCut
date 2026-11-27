@@ -8,6 +8,8 @@ Sync multi-camera shoots by their sound and get editable timelines for<br>
 <a href="#بادینی">بادینی</a> · <a href="../../releases/latest">Download</a>
 </p>
 
+<p align="center"><img src="docs/home-en.png" width="760" alt="Nihad SyncCut home screen in English"></p>
+
 ## What it does
 
 - **Syncs every camera and recorder by audio**: no timecode or clapper needed,
@@ -60,6 +62,8 @@ then automatic and accurate.
 
 **Nihad SyncCut** کامێرا و مایکێن وێنەگرتنێ ب دەنگێ وان سینک دکەت و تایملاینێن ئامادە بۆ
 **Premiere Pro** و **DaVinci Resolve** چێدکەت. ل سەر کۆمپیوتەرێ تە کار دکەت و فایلێن ئەسلی ناگوهۆڕیت.
+
+<img src="docs/home-ku.png" width="760" alt="Nihad SyncCut ب بادینی">
 
 ### چ دکەت
 - هەمی کامێرا و ڕیکۆردەران ب دەنگی سینک دکەت، پێدڤی ب تایمکۆد یان کلاپێری نینە، و دەمێ دەمژمێرێن کامێرایان خەلەت بن ژی کار دکەت.
