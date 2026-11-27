@@ -1,0 +1,62 @@
+name: Test and build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # attach the zip to a GitHub release on version tags
+
+env:
+  # LGPL, shared-library FFmpeg build (no GPL or non-free parts) from BtbN/FFmpeg-Builds.
+  FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-lgpl-shared-7.1.zip
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install
+        run: python -m pip install -e .[dev] pyinstaller
+
+      - name: Get FFmpeg (LGPL)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:FFMPEG_URL -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-download
+          $bin = (Get-ChildItem ffmpeg-download -Directory | Select-Object -First 1).FullName + '\bin'
+          New-Item -ItemType Directory ffmpeg-bin | Out-Null
+          Copy-Item "$bin\ffmpeg.exe", "$bin\ffprobe.exe", "$bin\*.dll" ffmpeg-bin
+          $license = Get-ChildItem ffmpeg-download -Recurse -Filter 'LICENSE*' | Select-Object -First 1
+          if ($license) { Copy-Item $license.FullName ffmpeg-bin\FFMPEG-LICENSE.txt }
+          & ffmpeg-bin\ffmpeg.exe -hide_banner -version | Select-Object -First 1
+          "SYNCUT_FFMPEG=$PWD\ffmpeg-bin\ffmpeg.exe" >> $env:GITHUB_ENV
+          "SYNCUT_FFPROBE=$PWD\ffmpeg-bin\ffprobe.exe" >> $env:GITHUB_ENV
+
+      - name: Test
+        run: python -m pytest -q
+
+      - name: Build app
+        run: python packaging/build.py --ffmpeg-dir ffmpeg-bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NihadSyncCut-win64
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true

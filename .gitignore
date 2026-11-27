@@ -7,3 +7,6 @@ bin/
 models/
 .venv/
 real-tests/
+build/
+dist/
+build-log.txt

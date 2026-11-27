@@ -46,8 +46,8 @@ def tool_folders() -> list[Path]:
     """Places to look for ffmpeg/ffprobe, best first."""
     here = Path(__file__).resolve().parent
     folders = [here / 'bin', here.parent / 'bin']
-    if getattr(sys, 'frozen', False):  # packaged build ships its own copy
-        folders.insert(0, Path(sys.executable).resolve().parent / 'bin')
+    if getattr(sys, 'frozen', False):  # packaged build ships its own copy next to the EXE
+        folders[:0] = [Path(sys.executable).resolve().parent / 'bin', Path(getattr(sys, '_MEIPASS', '.')) / 'bin']
     program_files = Path(os.environ.get('ProgramFiles', 'C:/Program Files'))
     folders += [Path('C:/ffmpeg/bin'), program_files / 'ffmpeg/bin', program_files / 'Topaz Labs LLC/Topaz Video']
     return folders

@@ -12,6 +12,7 @@ import os
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -129,12 +130,21 @@ def pick(kind: str) -> str:
         root.destroy()
 
 
+def self_command(*args) -> list[str]:
+    """Run this program again: the EXE itself when packaged, `python -m syncut` otherwise."""
+    if getattr(sys, 'frozen', False):
+        return [sys.executable, *args]
+    return [sys.executable, '-m', 'syncut', *args]
+
+
 def tk_picker(kind: str) -> str:
-    child = subprocess.run([sys.executable, '-m', 'syncut', '--pick', kind], cwd=str(HERE.parent),
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
-    if child.returncode:
-        raise ValueError('The Windows picker could not open. Paste the full path in the field.')
-    return json.loads(child.stdout)
+    with tempfile.TemporaryDirectory(prefix='NihadSyncCut-pick-') as folder:
+        answer = Path(folder) / 'path.json'
+        child = subprocess.run(self_command('--pick', kind, '--out', str(answer)), cwd=str(HERE.parent),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        if child.returncode or not answer.is_file():
+            raise ValueError('The Windows picker could not open. Paste the full path in the field.')
+        return json.loads(answer.read_text(encoding='utf-8'))
 
 
 def _browse(kind: str, picker, lock: threading.Lock) -> dict:
@@ -287,11 +297,11 @@ def make_server(picker=tk_picker, desktop=False):
     return server, url, job
 
 
-def serve(auto_open=True, announce=False):
+def serve(auto_open=True, announce=None):
     """Browser mode: serve until idle for IDLE_SHUTDOWN seconds or until the page exits."""
     server, url, job = make_server()
     if announce:
-        print(url, flush=True)
+        announce(url)
     if auto_open:
         webbrowser.open(url)
 

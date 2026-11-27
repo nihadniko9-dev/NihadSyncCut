@@ -1,0 +1,17 @@
+Nihad SyncCut includes the following third-party software.
+
+FFmpeg (bin/ffmpeg.exe, bin/ffprobe.exe and any DLLs in bin/)
+  Copyright (c) the FFmpeg developers. https://ffmpeg.org
+  Release builds use the LGPL build from https://github.com/BtbN/FFmpeg-Builds,
+  licensed under the GNU Lesser General Public License v2.1 or later.
+  Source code: https://github.com/FFmpeg/FFmpeg (the exact version is printed by
+  "bin\ffmpeg.exe -version"). SyncCut runs FFmpeg as a separate program; you may
+  replace the files in bin/ with any other FFmpeg build.
+
+Python  - Python Software Foundation License. https://www.python.org
+NumPy   - BSD 3-Clause License. https://numpy.org
+pywebview - BSD 3-Clause License. https://pywebview.flowrl.com
+pythonnet - MIT License. https://github.com/pythonnet/pythonnet
+Microsoft Edge WebView2 - uses the WebView2 runtime installed with Windows.
+PyInstaller bootloader - GPL with an exception that permits distributing
+  bundled applications under any license. https://pyinstaller.org

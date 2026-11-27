@@ -19,6 +19,18 @@ python -m venv .venv
 
 FFmpeg and FFprobe must be on `PATH` or in a `bin` folder next to the project.
 
+## Build the Windows app
+
+```powershell
+.\.venv\Scripts\python -m pip install pyinstaller
+.\.venv\Scripts\python packaging\build.py --ffmpeg-dir C:\path\to\ffmpeg\bin
+```
+
+This makes `dist\NihadSyncCut\NihadSyncCut.exe` (no Python or FFmpeg needed on
+the target PC; Windows 10/11 already has the WebView2 runtime) and a release zip.
+GitHub Actions builds the same zip with an LGPL FFmpeg on every push, and
+attaches it to a GitHub release for `v*` tags.
+
 ## Layout
 
 | Path | Purpose |
