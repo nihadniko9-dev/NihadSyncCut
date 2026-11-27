@@ -1,7 +1,8 @@
 """Private loopback HTTP server for the interface. No remote services, no uploads.
 
 Every URL carries a random token and requests must come from 127.0.0.1 with the
-matching Host/Origin, so other local pages cannot drive the app.
+matching Host/Origin, so other local pages cannot drive the app. The same server
+backs the desktop window (desktop.py) and the browser fallback.
 """
 from __future__ import annotations
 
@@ -17,17 +18,19 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import __version__, store
 from .engine import build
 from .export_resolve import create_project
 from .media import NO_WINDOW
+from .survey import survey, thumbnail_file
 
 HERE = Path(__file__).resolve().parent
 UI = HERE / 'ui'
 GUIDE = HERE.parent / 'Guide.html'
-STATIC = {'': 'index.html', 'index.html': 'index.html', 'styles.css': 'styles.css', 'interface.js': 'interface.js'}
 MIME = {'.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
-        '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8'}
-IDLE_SHUTDOWN = 300  # seconds without a request while idle
+        '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
+        '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon'}
+IDLE_SHUTDOWN = 300  # seconds without a request while idle (browser mode only)
 
 
 class Job:
@@ -40,7 +43,9 @@ class Job:
         self.choices: dict = {}
         self.samples: dict = {}
         self.result = None
+        self.cfg = None
         self.busy = False
+        self.started = 0.0
         self.last = time.monotonic()
         self.state: dict = {'phase': 'idle', 'log': []}
 
@@ -50,7 +55,8 @@ class Job:
 
     def progress(self, stage, current, total, file):
         with self.lock:
-            self.state['progress'] = {'stage': stage, 'current': current, 'total': total, 'file': file}
+            self.state['progress'] = {'stage': stage, 'current': current, 'total': total, 'file': file,
+                                      'elapsed': round(time.monotonic() - self.started, 1)}
 
     def check(self):
         if self.cancelled:
@@ -78,13 +84,18 @@ class Job:
             if self.busy:
                 raise ValueError('A job is already running.')
             self.result = None
+            self.cfg = cfg
             self.busy = True
             self.cancelled = False
+            self.started = time.monotonic()
             self.state = {'phase': 'running', 'log': []}
 
         def task():
             try:
                 value = build(cfg, self.log, self.review, self.check, self.progress)
+                value['seconds'] = round(time.monotonic() - self.started)
+                with contextlib.suppress(OSError, ValueError):
+                    store.remember(cfg, value)
                 with self.lock:
                     self.result = value
                     self.state.update(phase='done', result=value)
@@ -102,14 +113,14 @@ class Job:
 
 
 def pick(kind: str) -> str:
-    """Show a native file/folder picker (runs in a child process: Tk needs its own main thread)."""
+    """Native file/folder picker with Tk (runs in a child process: Tk needs its own main thread)."""
     import tkinter as tk
     from tkinter import filedialog
     root = tk.Tk()
     root.withdraw()
     root.attributes('-topmost', True)
     try:
-        if kind in ('folder', 'tree'):
+        if kind == 'folder':
             return filedialog.askdirectory(parent=root, mustexist=True) or ''
         if kind == 'setup':
             return filedialog.askopenfilename(parent=root, filetypes=[('SyncCut setup', '*.json')]) or ''
@@ -118,19 +129,20 @@ def pick(kind: str) -> str:
         root.destroy()
 
 
-def _browse(kind: str, lock: threading.Lock) -> dict:
-    if kind not in ('folder', 'tree', 'file', 'setup'):
-        raise ValueError('Unknown picker')
-    with lock:
-        child = subprocess.run([sys.executable, '-m', 'syncut', '--pick', kind], cwd=str(HERE.parent),
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+def tk_picker(kind: str) -> str:
+    child = subprocess.run([sys.executable, '-m', 'syncut', '--pick', kind], cwd=str(HERE.parent),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
     if child.returncode:
         raise ValueError('The Windows picker could not open. Paste the full path in the field.')
-    path = json.loads(child.stdout)
+    return json.loads(child.stdout)
+
+
+def _browse(kind: str, picker, lock: threading.Lock) -> dict:
+    if kind not in ('folder', 'file', 'setup'):
+        raise ValueError('Unknown picker')
+    with lock:
+        path = picker(kind) or ''
     result = {'path': path}
-    if path and kind == 'tree':
-        result['folders'] = [{'name': d.name, 'path': str(d)} for d in sorted(Path(path).iterdir())
-                             if d.is_dir() and not d.name.startswith('.')]
     if path and kind == 'setup':
         cfg = json.loads(Path(path).read_text(encoding='utf-8-sig'))
         if not isinstance(cfg, dict) or not (cfg.get('media_root') or 'sources' in cfg):
@@ -139,28 +151,31 @@ def _browse(kind: str, lock: threading.Lock) -> dict:
     return result
 
 
-def serve(auto_open=True, announce=False):
+def make_server(picker=tk_picker, desktop=False):
+    """Create the server. Returns (server, url, job); call server.serve_forever() to run it."""
     job = Job()
     token = secrets.token_urlsafe(24)
     prefix = '/' + token + '/'
     picker_lock = threading.Lock()
+    resolve_lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
-        def reply(self, code, body, mime='application/json; charset=utf-8', download=None):
+        def reply(self, code, body, mime='application/json; charset=utf-8', download=None, cache=False):
             if not isinstance(body, bytes):
                 body = json.dumps(body, ensure_ascii=False).encode('utf8')
             self.send_response(code)
             for key, value in (('Content-Type', mime), ('Content-Length', str(len(body))),
-                               ('Cache-Control', 'no-store'), ('X-Content-Type-Options', 'nosniff'),
-                               ('Referrer-Policy', 'no-referrer'), ('X-Frame-Options', 'DENY')):
+                               ('Cache-Control', 'max-age=3600' if cache else 'no-store'),
+                               ('X-Content-Type-Options', 'nosniff'), ('Referrer-Policy', 'no-referrer'),
+                               ('X-Frame-Options', 'DENY')):
                 self.send_header(key, value)
             if download:
                 self.send_header('Content-Disposition', f'attachment; filename="{download}"')
             self.end_headers()
-            with contextlib.suppress(ConnectionResetError, BrokenPipeError):
+            with contextlib.suppress(ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
                 self.wfile.write(body)
 
         def route(self):
@@ -168,17 +183,29 @@ def serve(auto_open=True, announce=False):
                 return None
             return self.path[len(prefix):].split('?', 1)[0]
 
+        def static(self, route):
+            name = route or 'index.html'
+            path = (UI / name).resolve()
+            if path.is_relative_to(UI) and path.is_file() and path.suffix in MIME:
+                return path
+            return None
+
         def do_GET(self):
             route = self.route()
             if route is None:
                 return self.reply(404, {})
             job.last = time.monotonic()
-            if route in STATIC:
-                path = UI / STATIC[route]
-                return self.reply(200, path.read_bytes(), MIME[path.suffix])
             if route == 'state':
                 with job.lock:
                     return self.reply(200, job.state)
+            if route == 'boot':
+                return self.reply(200, {'version': __version__, 'settings': store.settings(), 'recent': store.recent(),
+                                        'desktop': desktop})
+            if route.startswith('thumb/'):
+                path = thumbnail_file(route[6:].removesuffix('.jpg'))
+                if path:
+                    return self.reply(200, path.read_bytes(), 'image/jpeg', cache=True)
+                return self.reply(404, {})
             if route == 'report':
                 with job.lock:
                     result = job.result
@@ -186,14 +213,18 @@ def serve(auto_open=True, announce=False):
                     path = Path(result['dir']) / 'Sync_Report.csv'
                     if path.is_file():
                         return self.reply(200, path.read_bytes(), 'text/csv; charset=utf-8', path.name)
+                return self.reply(404, {})
             if route.startswith('audio/'):
                 with job.lock:
                     sample = job.samples.get(route[6:])
-                data = Path(sample).read_bytes() if sample and Path(sample).is_file() else None
-                if data:
-                    return self.reply(200, data, 'audio/wav')
+                if sample and Path(sample).is_file():
+                    return self.reply(200, Path(sample).read_bytes(), 'audio/wav')
+                return self.reply(404, {})
             if route == 'guide' and GUIDE.is_file():
                 return self.reply(200, GUIDE.read_bytes(), MIME['.html'])
+            path = self.static(route)
+            if path:
+                return self.reply(200, path.read_bytes(), MIME[path.suffix])
             return self.reply(404, {})
 
         def do_POST(self):
@@ -209,7 +240,9 @@ def serve(auto_open=True, announce=False):
                 data = json.loads(self.rfile.read(size))
                 job.last = time.monotonic()
                 result = {}
-                if route == 'run':
+                if route == 'scan':
+                    result = survey(str(data.get('media_root', '')).strip().strip('"'))
+                elif route == 'run':
                     job.start(data)
                 elif route == 'voices':
                     with job.lock:
@@ -221,15 +254,24 @@ def serve(auto_open=True, announce=False):
                     job.cancelled = True
                     job.event.set()
                 elif route == 'browse':
-                    result = _browse(data.get('kind'), picker_lock)
+                    result = _browse(data.get('kind'), picker, picker_lock)
+                elif route == 'settings':
+                    result = store.save_settings(data)
                 elif route in ('open', 'resolve'):
-                    if not job.result:
+                    target = data.get('dir') or (job.result or {}).get('dir')
+                    if not target or not Path(target).is_dir():
                         raise ValueError('No completed job')
                     if route == 'open':
-                        os.startfile(job.result['dir'])
+                        os.startfile(target)
                     else:
-                        with picker_lock:
-                            result = create_project(job.result['dir'])
+                        with resolve_lock:
+                            result = create_project(target)
+                elif route == 'reset':
+                    with job.lock:
+                        if job.busy:
+                            raise ValueError('Finish or cancel the job first.')
+                        job.state = {'phase': 'idle', 'log': []}
+                        job.result = None
                 elif route == 'exit':
                     if job.busy:
                         raise ValueError('Finish or cancel the job first.')
@@ -242,6 +284,12 @@ def serve(auto_open=True, announce=False):
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     url = f'http://127.0.0.1:{server.server_port}{prefix}'
+    return server, url, job
+
+
+def serve(auto_open=True, announce=False):
+    """Browser mode: serve until idle for IDLE_SHUTDOWN seconds or until the page exits."""
+    server, url, job = make_server()
     if announce:
         print(url, flush=True)
     if auto_open:

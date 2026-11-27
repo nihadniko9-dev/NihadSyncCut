@@ -415,4 +415,6 @@ def build(raw, log=print, review=lambda samples, names: {}, check=lambda: None, 
             'matches': len(matches), 'inserts': sum(c.tail and c.role == 'insert' for c in clips),
             'skipped': len(skipped), 'reviews': len(needs_review), 'review_items': review_items[:16],
             'edit_checks': len(edit_checks), 'edit_review': edit_checks[:16],
-            'vad': vad, 'mode': cfg['mode'], 'timelines': len(sequences)}
+            'vad': vad, 'mode': cfg['mode'], 'timelines': len(sequences), 'fps': float(rate),
+            'synced': sum(not c.tail and c.method in ('Waveform', 'Reference', 'Same media', 'Shared timecode')
+                          for c in clips)}

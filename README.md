@@ -13,7 +13,8 @@ referenced in place and never re-encoded.
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e .[dev]
 .\.venv\Scripts\python -m pytest
-.\.venv\Scripts\python -m syncut
+.\.venv\Scripts\python -m syncut            # app window
+.\.venv\Scripts\python -m syncut --browser  # same interface in the browser
 ```
 
 FFmpeg and FFprobe must be on `PATH` or in a `bin` folder next to the project.
@@ -30,6 +31,9 @@ FFmpeg and FFprobe must be on `PATH` or in a `bin` folder next to the project.
 | `syncut/export_fcp7.py` | FCP7 XML for Premiere and Resolve |
 | `syncut/export_resolve.py` | Build a Resolve project through its scripting API |
 | `syncut/engine.py` | The full job pipeline |
-| `syncut/server.py`, `syncut/ui/` | Local interface |
+| `syncut/survey.py` | Quick folder scan: sources, roles, thumbnails |
+| `syncut/server.py`, `syncut/desktop.py` | Local server and the app window (WebView2) |
+| `syncut/ui/` | Interface; text in `ui/i18n/ku.json` (Badini) and `en.json` |
+| `syncut/store.py` | Language setting and recent projects (%APPDATA%) |
 | `PremierePanel/` | UXP panel for Premiere Pro 25.6+ |
 | `tests/` | Unit and end-to-end tests with synthetic shoots |

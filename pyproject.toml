@@ -9,7 +9,7 @@ description = "Sync multi-camera shoots and build editable timelines for Premier
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Nihad Jiad Yousef" }]
-dependencies = ["numpy>=1.24"]
+dependencies = ["numpy>=1.24", "pywebview>=5.0"]
 
 [project.optional-dependencies]
 vad = ["onnxruntime>=1.17"]
@@ -22,7 +22,7 @@ syncut = "syncut.__main__:main"
 packages = ["syncut"]
 
 [tool.setuptools.package-data]
-syncut = ["ui/*"]
+syncut = ["ui/*", "ui/i18n/*.json"]
 
 [tool.setuptools.dynamic]
 version = { attr = "syncut.__version__" }

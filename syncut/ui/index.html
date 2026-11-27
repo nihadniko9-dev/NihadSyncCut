@@ -3,107 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>Nihad SyncCut</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
-  <script defer src="interface.js"></script>
+  <script defer src="app.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand" dir="ltr"><span class="brand-mark" aria-hidden="true"></span><strong>Nihad <span>SyncCut</span></strong></div>
-      <nav aria-label="بەرنامە">
-        <a href="guide" target="_blank" rel="noreferrer">ڕێنمایی</a>
-        <button class="quiet compact" id="exit" type="button">داخستن</button>
-      </nav>
-    </div>
+  <header class="bar">
+    <a class="brand" href="#" data-action="home" dir="ltr">
+      <img src="icon.svg" alt="" width="26" height="26">
+      <span>Nihad <b>SyncCut</b></span>
+    </a>
+    <nav class="bar-actions">
+      <a class="link" href="guide" target="_blank" rel="noreferrer" data-i18n="nav.guide">Guide</a>
+      <button class="chip" type="button" data-action="language" data-i18n="lang.switch">English</button>
+    </nav>
   </header>
-  <main>
-    <div class="intro">
-      <h1>لە فۆڵدەری میدیاوە بۆ تایملاین</h1>
-      <p>ڤیدیۆ و دەنگ هەر لەو فۆڵدەرەی تێیدان هەڵبژێرە. بەرنامەکە دەیانناسێتەوە، هاوکاتیان دەکات و مۆنتاژێکی سەرەتایی دروست دەکات.</p>
-    </div>
-    <p class="notice error" id="message" role="alert" hidden></p>
-    <div class="workspace">
-      <div class="work">
-        <fieldset id="controls">
-          <legend class="sr-only">سەرچاوە و ڕێکخستنەکانی پڕۆژە</legend>
-          <section class="card source-card" aria-labelledby="source-title">
-            <div class="section-heading">
-              <div><h2 id="source-title">فۆڵدەری سەرچاوە</h2><p>فایلەکانی ناو فۆڵدەر و ژێرفۆڵدەرەکان دەخوێنرێنەوە.</p></div>
-              <button type="button" class="quiet compact" id="load">کردنەوەی ڕێکخستنی پێشوو</button>
-            </div>
-            <div id="automatic">
-              <label for="media_root">ڕێچکەی فۆڵدەر</label>
-              <div class="path-row">
-                <input class="path" type="text" id="media_root" placeholder="D:\Footage\Episode 01" autocomplete="off" spellcheck="false">
-                <button class="compact" id="run-path" type="button">دەستپێکردن</button>
-              </div>
-              <div class="source-actions">
-                <button class="primary" id="pick-run" type="button">فۆڵدەر هەڵبژێرە و دەست پێ بکە</button>
-                <p>ئەنجام لە <bdi>SyncCut Results</bdi> لە ناو فۆڵدەری سەرچاوە پاشەکەوت دەبێت، مەگەر شوێنێکی تر دیاری بکەیت.</p>
-              </div>
-            </div>
-            <div id="manual" hidden>
-              <div class="row">
-                <button id="add" type="button">زیادکردنی سەرچاوە</button>
-                <button id="tree" type="button" class="quiet">هێنانی ژێرفۆڵدەرەکان</button>
-              </div>
-              <div id="sources"></div>
-              <button class="primary" id="run-manual" type="button">دروستکردنی تایملاین</button>
-            </div>
-          </section>
-          <details class="card settings" id="settings">
-            <summary>ڕێکخستنی پێشکەوتوو</summary>
-            <div class="settings-body">
-              <div class="input-mode" role="group" aria-label="شێوازی هێنانی سەرچاوە">
-                <label><input type="radio" name="input-mode" value="auto" checked> فۆڵدەری خۆکار</label>
-                <label><input type="radio" name="input-mode" value="manual"> سەرچاوەی دەستی</label>
-              </div>
-              <div class="form-grid">
-                <label>ناوی پڕۆژە<input id="name" placeholder="ناوی فۆڵدەری سەرچاوە" dir="auto"></label>
-                <label>جۆری مۆنتاژ<select id="mode">
-                  <option value="auto">دیاریکردنی خۆکار</option>
-                  <option value="programme">بەرنامە و چاوپێکەوتن</option>
-                  <option value="podcast">پۆدکاست</option>
-                  <option value="master">تەنها هاوکاتکردن</option>
-                </select></label>
-                <div class="full"><label for="out">فۆڵدەری ئەنجام</label><div class="path-row"><input class="path" id="out" autocomplete="off" placeholder="SyncCut Results"><button id="out-picker" type="button" class="compact">هەڵبژاردن</button></div></div>
-                <label>فریم لە چرکەیەکدا<select id="fps">
-                  <option value="auto">خۆکار</option><option value="24000/1001">23.976</option>
-                  <option>24</option><option>25</option><option value="30000/1001">29.97</option>
-                  <option>30</option><option>48</option><option>50</option><option value="60000/1001">59.94</option>
-                  <option>60</option><option>100</option><option value="120000/1001">119.88</option><option>120</option>
-                </select></label>
-                <label class="programme-option">پێش دەستپێکی قسە (چرکە)<input type="number" min="0" max="30" step="0.1" value="5" id="pre"></label>
-                <label class="programme-option">دوای کۆتایی قسە (چرکە)<input type="number" min="0" max="20" step="0.1" value="1" id="post"></label>
-                <label class="programme-option">کەمترین بۆشایی بۆ بڕین (چرکە)<input type="number" min="0" max="60" step="0.1" value="1" id="min_gap"></label>
-                <label class="podcast-option">کەمترین ماوەی زاویەیەک (چرکە)<input type="number" min="0.5" max="30" step="0.1" value="2.5" id="min_shot"></label>
-              </div>
-              <label class="checkbox"><input type="checkbox" id="trust_tc"><span>تایمکۆدی هاوبەش بەکاربهێنە<small>کاتێک کامێرا و ڕیکۆردەرەکان تایمکۆدی هاوبەشیان تۆمار کردووە.</small></span></label>
-            </div>
-          </details>
-        </fieldset>
-      </div>
-      <aside class="card status" id="status-card" tabindex="-1" aria-labelledby="status-title">
-        <div class="status-heading"><h2 id="status-title">دۆخی کار</h2><span class="status-label" id="phase" role="status">ئامادەیە</span></div>
-        <ol class="stages" id="stages">
-          <li data-stage="scan"><span class="stage-dot" aria-hidden="true"></span>ناسینەوەی فایلەکان</li>
-          <li data-stage="audio"><span class="stage-dot" aria-hidden="true"></span>خوێندنەوەی دەنگ</li>
-          <li data-stage="sync"><span class="stage-dot" aria-hidden="true"></span>هاوکاتکردن</li>
-          <li data-stage="edit"><span class="stage-dot" aria-hidden="true"></span>دروستکردنی تایملاین</li>
-          <li data-stage="export"><span class="stage-dot" aria-hidden="true"></span>پاشەکەوتکردنی ئەنجام</li>
-        </ol>
-        <div class="progress-area" id="progress-area" hidden>
-          <progress id="progress" max="1" aria-label="پێشکەوتنی هەنگاو"></progress>
-          <div class="progress-info"><span id="progress-file" dir="auto"></span><bdi id="progress-count"></bdi></div>
-        </div>
-        <div id="voices" hidden></div>
-        <p class="notice error" id="status-error" role="alert" hidden></p>
-        <button class="quiet compact danger" id="cancel" type="button" hidden>ڕاگرتنی کار</button>
-        <details class="log-panel" id="log-panel" hidden><summary>تۆماری کار</summary><pre id="log" dir="ltr"></pre></details>
-      </aside>
-      <section id="result" class="card result" aria-labelledby="result-title" hidden></section>
-    </div>
-  </main>
+  <main id="view" tabindex="-1"></main>
+  <div class="toast" id="toast" role="status" hidden></div>
 </body>
 </html>
