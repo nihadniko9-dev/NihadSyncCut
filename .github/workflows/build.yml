@@ -51,6 +51,15 @@ jobs:
           "SYNCUT_FFMPEG=$PWD\ffmpeg-bin\ffmpeg.exe" >> $env:GITHUB_ENV
           "SYNCUT_FFPROBE=$PWD\ffmpeg-bin\ffprobe.exe" >> $env:GITHUB_ENV
 
+      - name: Get speaker recognition model
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force models | Out-Null
+          gh release download speaker-recongition-models -R k2-fsa/sherpa-onnx -p 'wespeaker_en_voxceleb_CAM++_LM.onnx' -D models --clobber
+          Get-ChildItem models
+
       - name: Test
         run: python -m pytest -q
 

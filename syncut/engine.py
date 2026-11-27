@@ -20,6 +20,7 @@ from .export_fcp7 import write_xml
 from .media import (FRAME_RATES, MEDIA_EXTENSIONS, PALETTE, Clip, decode, locate_tools, read_probe, release_maps,
                     sound_quality)
 from .speech import Detector, local_speech
+from .voices import Embedder
 from .sync import fingerprint, place
 from .timeline import make_edit, make_master, mixed_analysis, sound_routes
 
@@ -380,7 +381,8 @@ def build(raw, log=print, review=lambda samples, names: {}, check=lambda: None, 
                     speakers = list(dict.fromkeys(c.speaker for c in clips if c.role in ('camera', 'wide') and c.speaker))
                     if speakers:  # voices on mixed sound still need telling apart
                         turns, voice_map = mixed_analysis(routes, clips, speakers, temp,
-                                                          _voice_chooser(cfg, clips, review), status)
+                                                          _voice_chooser(cfg, clips, review), status,
+                                                          embedder=Embedder())
                 sequences.append(make_edit(cfg, clips, rate, routes, turns, voice_map))
 
             # 5. Export.

@@ -427,7 +427,8 @@
     show('voices', () => {
       view.innerHTML = `
         <div class="work" style="max-width:760px">
-          <div class="stack" style="gap:8px"><h1 style="font-size:1.9rem">${t('voice.title')}</h1><p class="lede">${t('voice.lede')}</p></div>
+          <div class="stack" style="gap:8px"><h1 style="font-size:1.9rem">${t('voice.title')}</h1><p class="lede">${t('voice.lede')}</p>
+            ${state.voices.length > state.speakers.length ? `<p class="muted">${t('voice.extra')}</p>` : ''}</div>
           <div class="voices">${state.voices.map((v, i) => `
             <div class="panel voice">
               <span class="num">${i + 1}</span>

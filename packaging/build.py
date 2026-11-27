@@ -79,9 +79,9 @@ def pyinstaller(icon: Path, version_file: Path) -> None:
         '--collect-submodules', 'syncut',
         '--exclude-module', 'pytest',
     ]
-    models = ROOT / 'syncut' / 'models'
-    if models.is_dir():
-        args += ['--add-data', f'{models}{sep}syncut/models']
+    for model in sorted((ROOT / 'models').glob('*.onnx')):  # speaker recognition / VAD models, if present
+        args += ['--add-data', f'{model}{sep}models']
+    args += ['--collect-binaries', 'onnxruntime']
     subprocess.run(args, check=True, cwd=ROOT)
 
 

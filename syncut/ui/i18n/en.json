@@ -85,6 +85,7 @@
 
   "voice.title": "Who is talking?",
   "voice.lede": "SyncCut found these voices on the main sound. Listen, then choose who each one is. Your answer is remembered for this shoot.",
+  "voice.extra": "One sample may be laughter, two people at once, or someone off camera. Choose “Not sure” for it and the edit uses the wide shot there.",
   "voice.sample": "Voice {n}",
   "voice.from": "{file} at {time}",
   "voice.who": "This is",

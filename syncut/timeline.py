@@ -10,7 +10,8 @@ from bisect import bisect_right
 
 import numpy as np
 
-from .speech import clusters, level, merge, sample_wave, voice_vector
+from . import voices
+from .speech import SR, clusters, level, merge, sample_wave, voice_vector
 
 # A route is (start, end, [clips providing sound]) on the shared clock.
 
@@ -47,7 +48,7 @@ def speech_ranges(routes):
 CEPSTRUM = 13  # voice_vector: 13 cepstral means, 13 spreads, then pitch
 
 
-def same_microphone(rows, minimum_share: float = 0.15):
+def same_microphone(rows, minimum_share: float = 0.15, normalise: bool = True):
     """Keep voice rows comparable: voices must differ, not microphones.
 
     Sources supplying only a small share of the speech (a few seconds of another
@@ -63,6 +64,8 @@ def same_microphone(rows, minimum_share: float = 0.15):
     if len(keep) <= 1:
         main = keep[0] if keep else max(by_source, key=lambda g: len(by_source[g]))
         return by_source[main]
+    if not normalise:
+        return [row for g in keep for row in by_source[g]]
     result = []
     for g in keep:
         items = by_source[g]
@@ -74,15 +77,10 @@ def same_microphone(rows, minimum_share: float = 0.15):
     return result
 
 
-def mixed_analysis(routes, clips, camera_names, temp, review, log):
-    """Group voices on mixed (single-track) sound and ask the user who is who.
-
-    Returns (turns per clip, {cluster: camera speaker name}).
-    """
-    if not camera_names:
-        return {}, {}
+def speech_regions(routes, clips):
+    """(clip, start, end) in clip time: speech each mixed source supplies to the programme."""
     mics = [c for c in clips if c.role == 'mic' and c.speaker and c.pcm is not None]
-    rows = []
+    regions = []
     for a, b, sources in routes:
         if any(c.role == 'mic' for c in sources):
             continue
@@ -91,26 +89,81 @@ def mixed_analysis(routes, clips, camera_names, temp, review, log):
         clip = sources[0]
         if clip.pcm is None:
             continue
-        # Only the speech this clip actually supplies to the programme (its route window).
         window_lo, window_hi = clip.local(a), clip.local(b)
         for lo, hi in clip.speech:
             lo, hi = max(lo, window_lo), min(hi, window_hi)
-            if hi - lo < 0.42:
-                continue
+            if hi - lo >= 0.42:
+                regions.append((clip, lo, hi))
+    return regions
+
+
+def _neural_voices(regions, count, embedder):
+    """Speaker-embedding clusters. One extra cluster catches laughter, cross-talk and off-camera voices."""
+    windows = []
+    for clip, lo, hi in regions:
+        for a, b in voices.windows(lo, hi):
+            first = int(round((a - clip.audio_lead) * SR))
+            if first >= 0 and first + int(voices.WINDOW * SR) <= len(clip.pcm):
+                windows.append((clip, a, b, first))
+    if len(windows) < 4:
+        return None
+    rows = same_microphone([(c, a, b, None) for c, a, b, _ in windows], normalise=False)
+    keep = {(id(c), a) for c, a, _, _ in rows}
+    windows = [w for w in windows if (id(w[0]), w[1]) in keep]
+    size = int(voices.WINDOW * SR)
+    embeddings = embedder.embed([np.asarray(c.pcm[f:f + size]) for c, _, _, f in windows])
+    labels, centers, confidence = voices.cluster(embeddings, count + 1)
+    turns: dict = {}
+    for (clip, a, b, _), label, conf in zip(windows, labels, confidence):
+        turns.setdefault(clip.uid, []).append((a, b, int(label), float(conf)))
+    for spans in turns.values():
+        spans.sort()
+    examples = []
+    similarity = embeddings @ centers.T
+    for j in range(len(centers)):
+        members = np.flatnonzero(labels == j)
+        if len(members):
+            best = members[np.argmax(similarity[members, j])]
+            clip, a, b, _ = windows[best]
+            examples.append((j, clip, a, b))
+    return turns, examples
+
+
+def mixed_analysis(routes, clips, camera_names, temp, review, log, embedder=None):
+    """Group voices on mixed (single-track) sound and ask the user who is who.
+
+    Uses neural speaker embeddings when the model is available, else simple
+    voice features. Returns (turns per clip, {cluster: camera speaker name}).
+    """
+    if not camera_names:
+        return {}, {}
+    regions = speech_regions(routes, clips)
+    if not regions:
+        return {}, {}
+    count = len(camera_names)
+    if count == 1 and any(c.role == 'wide' and not c.speaker for c in clips):
+        count = 2
+
+    result = None
+    if embedder is not None and embedder.available:
+        log('Recognising voices on the mixed track…')
+        result = _neural_voices(regions, count, embedder)
+    if result is None:
+        rows = []
+        for clip, lo, hi in regions:
             points = np.linspace(lo, hi, max(1, round((hi - lo) / 1.45)) + 1)
             for start, end in zip(points[:-1], points[1:]):
                 vector = voice_vector(clip.pcm, start - clip.audio_lead, end - clip.audio_lead)
                 if vector is not None:
                     rows.append((clip, float(start), float(end), vector))
-    rows = same_microphone(rows)
-    if not rows:
-        return {}, {}
+        rows = same_microphone(rows)
+        if not rows:
+            return {}, {}
+        log('Grouping voices from the mixed track…')
+        turns, examples, _ = clusters(rows, count)
+    else:
+        turns, examples = result
 
-    log('Grouping voices from the mixed track…')
-    count = len(camera_names)
-    if count == 1 and any(c.role == 'wide' and not c.speaker for c in clips):
-        count = 2
-    turns, examples, _ = clusters(rows, count)
     choices = []
     for i, clip, lo, hi in examples:
         file = temp / f'voice-{i}.wav'

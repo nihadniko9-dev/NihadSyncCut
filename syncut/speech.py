@@ -33,8 +33,7 @@ def _model_paths() -> list[Path]:
              Path(__file__).resolve().parent.parent / 'models/silero_vad.onnx']
     if os.environ.get('SYNCUT_VAD_MODEL'):
         paths.insert(0, Path(os.environ['SYNCUT_VAD_MODEL']))
-    program_files = Path(os.environ.get('ProgramFiles', 'C:/Program Files'))
-    paths += sorted(program_files.glob('BorisFX/Sound Forge Plus/*/Models/Vad/silero_vad.onnx'), reverse=True)
+    # Only our own models: copies inside other products differ by version and licence.
     return paths
 
 

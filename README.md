@@ -16,8 +16,9 @@ Sync multi-camera shoots by their sound and get editable timelines for<br>
   works when camera clocks are wrong. Picture lands within half a frame of the sound.
 - **Corrects clock drift** between devices (measured, then fixed at every cut).
 - **Builds timelines**: a master sync timeline with every recording, plus an edit:
-  - **Podcast**: cuts to the close-up of whoever is talking
-    (best with each person's microphone on its own channel or file),
+  - **Podcast**: cuts to the close-up of whoever is talking. With each person's
+    microphone on its own channel this is automatic; on one mixed track a local
+    speaker-recognition model groups the voices and you name them by listening,
   - **Interview / programme**: keeps the speech, removes long silences,
   - **Sync only**.
 - **Imports cleanly**: FCP7 XML for Premiere Pro (bins + timelines) and DaVinci

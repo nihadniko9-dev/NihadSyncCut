@@ -8,6 +8,12 @@ FFmpeg (bin/ffmpeg.exe, bin/ffprobe.exe and any DLLs in bin/)
   "bin\ffmpeg.exe -version"). SyncCut runs FFmpeg as a separate program; you may
   replace the files in bin/ with any other FFmpeg build.
 
+Speaker recognition model (_internal/models/wespeaker_en_voxceleb_CAM++_LM.onnx)
+  WeSpeaker CAM++ trained on VoxCeleb, Apache License 2.0.
+  https://github.com/wenet-e2e/wespeaker (ONNX export from
+  https://github.com/k2-fsa/sherpa-onnx). VoxCeleb data: CC BY 4.0.
+
+ONNX Runtime - MIT License. https://onnxruntime.ai
 Python  - Python Software Foundation License. https://www.python.org
 NumPy   - BSD 3-Clause License. https://numpy.org
 pywebview - BSD 3-Clause License. https://pywebview.flowrl.com
