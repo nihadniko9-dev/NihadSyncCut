@@ -83,17 +83,18 @@ def mixed_analysis(routes, clips, camera_names, temp, review, log):
         return {}, {}
     mics = [c for c in clips if c.role == 'mic' and c.speaker and c.pcm is not None]
     rows = []
-    seen = set()
     for a, b, sources in routes:
         if any(c.role == 'mic' for c in sources):
             continue
         if any(c.start <= a + 0.1 and c.end >= b - 0.1 for c in mics):
             continue  # individual mics already tell us who speaks here
         clip = sources[0]
-        if clip.uid in seen or clip.pcm is None:
+        if clip.pcm is None:
             continue
-        seen.add(clip.uid)
+        # Only the speech this clip actually supplies to the programme (its route window).
+        window_lo, window_hi = clip.local(a), clip.local(b)
         for lo, hi in clip.speech:
+            lo, hi = max(lo, window_lo), min(hi, window_hi)
             if hi - lo < 0.42:
                 continue
             points = np.linspace(lo, hi, max(1, round((hi - lo) / 1.45)) + 1)
