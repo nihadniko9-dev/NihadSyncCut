@@ -120,3 +120,44 @@ def test_podcast_follows_the_speaker(talk):
         good += media[item['id']]['group'] == f'Cam {speaker}'
     assert total > 40
     assert good / total >= 0.85, f'right angle {good}/{total}'
+
+
+# ----------------------------------------------------------------------------- split lavs on a camera
+
+@pytest.fixture(scope='module')
+def split(tmp_path_factory):
+    ffmpeg, _ = find_tools()
+    shoot = factory.split_lavs(tmp_path_factory.mktemp('Split') / 'Episode', ffmpeg)
+    roles = {'Cam 01': {'role': 'wide', 'channels': {'1': 'Sara', '2': 'Ali'}},
+             'Cam 02': {'role': 'camera', 'speaker': 'Sara'},
+             'Cam 03': {'role': 'camera', 'speaker': 'Ali'}}
+    summary = engine_build({'media_root': str(shoot.root), 'mode': 'auto', 'fps': str(FPS), 'roles': roles})
+    project = json.loads((Path(summary['dir']) / 'Project.syncut.json').read_text(encoding='utf-8'))
+    return shoot, summary, project, {m['id']: m for m in project['media']}
+
+
+def test_split_channels_become_speaker_mics(split):
+    _, summary, project, media = split
+    assert summary['mode'] == 'podcast'
+    mics = sorted((m['group'], m['speaker']) for m in media.values() if m['role'] == 'mic')
+    assert mics == [('Cam 01 · Ch 1', 'Sara'), ('Cam 01 · Ch 2', 'Ali')]
+
+
+def test_split_channels_drive_the_angles(split):
+    shoot, _, project, media = split
+    cut = project['sequences'][1]
+    picture = cut['video'][0]['items']
+    names = {'Sara': 'Cam 02', 'Ali': 'Cam 03'}
+    good = total = 0
+    for frame in range(0, cut['frames'], FPS // 2):
+        clock = clock_at(project, media, frame)
+        item = item_at(picture, frame)
+        if clock is None or item is None:
+            continue
+        speaker = next((who for a, b, who in shoot.turns if a + 1.2 <= clock < b), None)
+        if speaker is None:
+            continue
+        total += 1
+        good += media[item['id']]['group'] == names[speaker]
+    assert total > 40
+    assert good / total >= 0.85, f'right angle {good}/{total}'

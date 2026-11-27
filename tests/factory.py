@@ -50,9 +50,10 @@ def colour(audio: np.ndarray, seed: int, gain: float = 0.5, noise_db: float = -3
 
 
 def write_wav(path: Path, audio: np.ndarray) -> None:
+    """Mono (1-D) or multichannel (samples x channels) 16-bit WAV."""
     pcm = (np.clip(audio, -1, 1) * 32767).astype('<i2')
     with wave.open(str(path), 'wb') as w:
-        w.setnchannels(1)
+        w.setnchannels(1 if pcm.ndim == 1 else pcm.shape[1])
         w.setsampwidth(2)
         w.setframerate(RATE)
         w.writeframes(pcm.tobytes())
@@ -62,7 +63,7 @@ def write_camera(path: Path, audio: np.ndarray, ffmpeg: str, fps: int = 25) -> N
     """Wrap audio in a tiny video file, the way a camera card would hold it."""
     sound = path.with_suffix('.tmp.wav')
     write_wav(sound, audio)
-    seconds = len(audio) / RATE
+    seconds = audio.shape[0] / RATE
     subprocess.run(
         [ffmpeg, '-nostdin', '-v', 'error', '-y',
          '-f', 'lavfi', '-i', f'color=c=gray:s=160x90:r={fps}:d={seconds:.3f}',
@@ -169,3 +170,27 @@ def podcast(root: Path, ffmpeg: str) -> Shoot:
         'Wide/W001.mov': (0.5, 58.0, 53, 'room', 1.0),
     }
     return Shoot(root, build(root, ffmpeg, plan, sound), turns)
+
+
+def split_lavs(root: Path, ffmpeg: str) -> Shoot:
+    """A typical podcast shoot: wide camera records both lavs split on CH1/CH2, close-ups only scratch audio.
+
+    Folder names say nothing about roles; they come from source settings.
+    """
+    seconds = 60
+    tracks, turns = conversation(seconds)
+    root.mkdir(parents=True, exist_ok=True)
+    room = tracks['Sara'] + tracks['Ali']
+    plan = {'Cam 01/W001.mov': 0.5, 'Cam 02/H001.mov': 1.0, 'Cam 03/G001.mov': 1.5}
+    starts = {}
+    for name, start in plan.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if name.startswith('Cam 01'):
+            left = recorded(tracks['Sara'] + 0.1 * tracks['Ali'], start, 58)
+            right = recorded(tracks['Ali'] + 0.1 * tracks['Sara'], start, 58)
+            write_camera(path, np.stack([left, right], axis=1), ffmpeg)
+        else:
+            write_camera(path, colour(recorded(room, start, 57), seed=len(starts) + 70, gain=0.2), ffmpeg)
+        starts[path.name] = start
+    return Shoot(root, starts, turns)

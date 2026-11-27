@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+from dataclasses import replace
 import datetime as dt
 import hashlib
 import json
@@ -189,9 +190,17 @@ ASSIGNABLE = ('wide', 'camera', 'insert', 'master', 'mic', 'ignore')
 
 
 def apply_roles(clips, roles: dict, skipped: list) -> list[Clip]:
-    """Apply the user's per-source roles ({source name: {'role', 'speaker'}}) to discovered clips."""
+    """Apply the user's per-source roles to discovered clips.
+
+    roles: {source name: {'role': ..., 'speaker': ..., 'channels': {'1': 'Host', '2': 'Guest'}}}
+    'channels' turns individual audio channels of a source into speaker microphones,
+    e.g. two lavaliers recorded split onto a camera's CH1 and CH2.
+    """
     wanted = {str(k).casefold(): v for k, v in roles.items() if isinstance(v, dict)}
     kept = []
+    next_group = max((c.group for c in clips), default=-1) + 1
+    next_uid = max((c.uid for c in clips), default=0) + 1
+    channel_groups: dict = {}
     for c in clips:
         choice = wanted.get(c.name.casefold())
         if not choice:
@@ -210,6 +219,23 @@ def apply_roles(clips, roles: dict, skipped: list) -> list[Clip]:
         c.reference = False
         c.classification = 'Set in source settings'
         kept.append(c)
+        for number, speaker in (choice.get('channels') or {}).items():
+            number, speaker = int(number), str(speaker).strip()
+            if not speaker:
+                continue
+            if not 1 <= number <= len(c.channels):
+                raise ValueError(f'{c.name} has no audio channel {number}.')
+            key = (c.name.casefold(), number)
+            if key not in channel_groups:
+                channel_groups[key] = next_group
+                next_group += 1
+            mic = replace(c, role='mic', speaker=speaker, channel=number, selected=[number - 1],
+                          name=f'{c.name} · Ch {number}', group=channel_groups[key], uid=next_uid,
+                          color=(c.color + number) % len(PALETTE), warnings=[], speech=[],
+                          classification=f'Channel {number} of {c.name}: {speaker} microphone')
+            mic.audio_lead = mic.channels[number - 1][3] - mic.video_start
+            next_uid += 1
+            kept.append(mic)
     return kept
 
 
