@@ -44,6 +44,36 @@ def speech_ranges(routes):
                  for a, b, sources in routes for c in sources for lo, hi in c.speech)
 
 
+CEPSTRUM = 13  # voice_vector: 13 cepstral means, 13 spreads, then pitch
+
+
+def same_microphone(rows, minimum_share: float = 0.15):
+    """Keep voice rows comparable: voices must differ, not microphones.
+
+    Sources supplying only a small share of the speech (a few seconds of another
+    camera before the main one rolls) are dropped. If several sources remain,
+    each one's average spectral colour is removed (cepstral mean normalisation).
+    """
+    if not rows:
+        return rows
+    by_source: dict = {}
+    for row in rows:
+        by_source.setdefault(row[0].group, []).append(row)
+    keep = [g for g, items in by_source.items() if len(items) >= minimum_share * len(rows)]
+    if len(keep) <= 1:
+        main = keep[0] if keep else max(by_source, key=lambda g: len(by_source[g]))
+        return by_source[main]
+    result = []
+    for g in keep:
+        items = by_source[g]
+        mean = np.mean([r[3][:CEPSTRUM] for r in items], axis=0)
+        for clip, a, b, vector in items:
+            vector = vector.copy()
+            vector[:CEPSTRUM] -= mean
+            result.append((clip, a, b, vector))
+    return result
+
+
 def mixed_analysis(routes, clips, camera_names, temp, review, log):
     """Group voices on mixed (single-track) sound and ask the user who is who.
 
@@ -71,6 +101,7 @@ def mixed_analysis(routes, clips, camera_names, temp, review, log):
                 vector = voice_vector(clip.pcm, start - clip.audio_lead, end - clip.audio_lead)
                 if vector is not None:
                     rows.append((clip, float(start), float(end), vector))
+    rows = same_microphone(rows)
     if not rows:
         return {}, {}
 

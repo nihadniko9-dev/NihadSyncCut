@@ -66,3 +66,17 @@ def test_cameras_round_relative_to_the_best_sound():
     snap([sound, camera], exact, [sound, camera], fps)
     error = (camera.start - sound.start) - (exact[camera] - exact[sound])
     assert abs(error) <= 0.5 / fps + 1e-9
+
+
+def test_voice_rows_compare_voices_not_microphones():
+    import numpy as np
+    from syncut.timeline import same_microphone
+    lav = Clip(Path('lav.mov'), 0, 'Cam 01', 'wide', '', 0, '', 0, 1)
+    scratch = Clip(Path('cam2.mov'), 1, 'Cam 02', 'camera', '', 0, '', 1, 2)
+    vec = lambda shift: np.r_[np.full(13, shift), np.zeros(17)].astype('f4')
+    rows = [(lav, i, i + 1, vec(0)) for i in range(20)] + [(scratch, 0, 1, vec(5))]
+    kept = same_microphone(rows)
+    assert all(r[0] is lav for r in kept) and len(kept) == 20      # a few seconds of another mic are dropped
+    both = [(lav, i, i + 1, vec(0)) for i in range(10)] + [(scratch, i, i + 1, vec(5)) for i in range(10)]
+    normalised = same_microphone(both)
+    assert np.allclose([r[3][:13] for r in normalised], 0)         # each mic's colour removed
