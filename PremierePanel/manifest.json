@@ -1,0 +1,10 @@
+{
+  "manifestVersion": 5,
+  "id": "com.nihadjiadyousef.syncut",
+  "name": "Nihad SyncCut",
+  "version": "1.0.0",
+  "main": "index.html",
+  "host": {"app": "premierepro", "minVersion": "25.6.0"},
+  "entrypoints": [{"type": "panel", "id": "nihadSyncCut", "label": {"default": "Nihad SyncCut"}, "minimumSize": {"width": 260,"height": 180}, "preferredDockedSize": {"width": 320,"height": 260}}],
+  "requiredPermissions": {"localFileSystem": "request"}
+}
