@@ -171,6 +171,7 @@ class Clip:
     warnings: list = field(default_factory=list)
     reference: bool = False  # music/SFX/VO: kept, never used as a sync anchor
     priority: int = 0       # 0 = named recorder/mix, 1 = generic external audio
+    quality: float = -100.0  # how usable the sound is (dB-like, higher is better)
     classification: str = ''
 
     @property
@@ -291,6 +292,26 @@ def decode(clip: Clip, ffmpeg: str, temp: Path, check=None) -> None:
     run(args, check)
     if path.stat().st_size >= 640:
         clip.pcm = np.memmap(path, dtype='<i2', mode='r')
+
+
+def sound_quality(pcm) -> float:
+    """Rough usefulness of a recording as programme sound.
+
+    Speech level (90th percentile of half-second loudness), penalised when the
+    track has no dynamics (constant noise rather than nearby voices).
+    """
+    if pcm is None:
+        return -100.0
+    window = ANALYSIS_RATE // 2
+    count = len(pcm) // window
+    if count < 4:
+        return -100.0
+    step = max(1, count // 2000)  # sample at most ~2000 windows
+    picks = np.arange(0, count, step)
+    blocks = np.stack([np.asarray(pcm[i * window:(i + 1) * window], dtype='f4') for i in picks]) / 32768
+    level = 10 * np.log10(np.mean(blocks * blocks, axis=1) + 1e-10)
+    loud, quiet = np.percentile(level, 90), np.percentile(level, 20)
+    return float(loud if loud - quiet >= 10 else loud - 20)
 
 
 def release_maps(clips) -> None:

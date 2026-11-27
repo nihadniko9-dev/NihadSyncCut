@@ -27,8 +27,9 @@ def sound_routes(clips, automatic: bool = False):
         # Individual mics beat a generic (unnamed) recorder in automatic mode.
         if not chosen or (automatic and chosen[0].priority and microphones):
             chosen = microphones
-        if not chosen:  # fall back to camera sound, wide angle first
-            chosen = sorted(active, key=lambda c: (c.role != 'wide', c.group, c.uid))[:1]
+        if not chosen:  # fall back to the best camera sound (6 dB steps), then the wide angle
+            chosen = sorted(active, key=lambda c: (c.role == 'insert', -round(c.quality / 6), c.role != 'wide',
+                                                   c.group, c.uid))[:1]
         if not chosen:
             continue
         if routes and routes[-1][2] == chosen and abs(routes[-1][1] - a) < 1e-5:

@@ -14,7 +14,7 @@ from syncut.sync import place
 def test_two_recordings_are_compared_and_synced(automatic):
     sound = Clip(Path('recorder.wav'), 0, 'Recorder', 'master', '', 0, '', 0, 1, duration=12)
     camera = Clip(Path('picture.mov'), int(not automatic), 'Camera', 'camera', '', 0, '', 1, 2, duration=8)
-    with patch('syncut.sync.match', return_value=(1.8, .95, 0.0)) as compare:
+    with patch('syncut.sync.match', return_value=(1.8, .95, 0.0, .9)) as compare:
         edges = place([camera, sound], False, Fraction(25), lambda message: None, automatic=automatic)
     compare.assert_called_once_with(sound, camera)
     assert edges == [(1, 2, 1.8, .95)]
@@ -54,3 +54,15 @@ def test_validate_rejects_missing_folder(tmp_path):
         validate({'media_root': str(tmp_path / 'nope')})
     cfg = validate({'media_root': str(tmp_path)})
     assert cfg['name'] == tmp_path.name and cfg['mode'] == 'auto'
+
+
+def test_cameras_round_relative_to_the_best_sound():
+    """Rounding each clip alone could leave a camera a whole frame off its sound."""
+    from syncut.sync import snap
+    fps = 25.0
+    sound = Clip(Path('lav.wav'), 0, 'Lav', 'master', '', 0, '', 0, 1, duration=60, quality=-25, selected=[0])
+    camera = Clip(Path('cam.mov'), 1, 'Cam', 'camera', '', 0, '', 1, 2, duration=50, quality=-50, selected=[0])
+    exact = {sound: 10.019, camera: 13.739}   # alone: 10.000 and 13.760 -> 41 ms apart
+    snap([sound, camera], exact, [sound, camera], fps)
+    error = (camera.start - sound.start) - (exact[camera] - exact[sound])
+    assert abs(error) <= 0.5 / fps + 1e-9

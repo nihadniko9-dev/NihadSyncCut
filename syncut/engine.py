@@ -16,7 +16,8 @@ from pathlib import Path
 
 from .discover import RESULTS_FOLDER, discover
 from .export_fcp7 import write_xml
-from .media import FRAME_RATES, MEDIA_EXTENSIONS, PALETTE, Clip, decode, locate_tools, read_probe, release_maps
+from .media import (FRAME_RATES, MEDIA_EXTENSIONS, PALETTE, Clip, decode, locate_tools, read_probe, release_maps,
+                    sound_quality)
 from .speech import Detector, local_speech
 from .sync import fingerprint, place
 from .timeline import make_edit, make_master, mixed_analysis, sound_routes
@@ -167,6 +168,7 @@ def analyse_audio(clips, ffmpeg, temp, check, progress, workers=None) -> None:
             clip.warnings.append('Audio decode: ' + str(error))
         if clip.pcm is not None:
             clip.feat = fingerprint(clip.pcm)
+            clip.quality = sound_quality(clip.pcm)
         with lock:
             done += 1
             progress('audio', done, len(clips), clip.path.name)
@@ -181,6 +183,34 @@ def analyse_audio(clips, ffmpeg, temp, check, progress, workers=None) -> None:
             for future in futures:
                 future.cancel()
             raise
+
+
+ASSIGNABLE = ('wide', 'camera', 'insert', 'master', 'mic', 'ignore')
+
+
+def apply_roles(clips, roles: dict, skipped: list) -> list[Clip]:
+    """Apply the user's per-source roles ({source name: {'role', 'speaker'}}) to discovered clips."""
+    wanted = {str(k).casefold(): v for k, v in roles.items() if isinstance(v, dict)}
+    kept = []
+    for c in clips:
+        choice = wanted.get(c.name.casefold())
+        if not choice:
+            kept.append(c)
+            continue
+        role = choice.get('role', c.role)
+        if role not in ASSIGNABLE:
+            raise ValueError(f'Unknown role for {c.name}: {role}')
+        if role == 'ignore':
+            skipped.append((str(c.path), 'Ignored by your source settings.'))
+            continue
+        if role in ('wide', 'camera', 'insert') and not c.width:
+            raise ValueError(f'{c.name} has no picture, so it cannot be a camera.')
+        c.role = role
+        c.speaker = str(choice.get('speaker', c.speaker) or '').strip()
+        c.reference = False
+        c.classification = 'Set in source settings'
+        kept.append(c)
+    return kept
 
 
 def _voice_chooser(cfg, clips, review):
@@ -231,10 +261,24 @@ def _write_report(path: Path, clips, skipped, rate) -> None:
             w.writerow(['Skipped', p, '', 'Review', reason, '', ''])
 
 
+def clean_stale_temp(max_age_hours: float = 12) -> None:
+    """Remove analysis folders left behind by runs that were killed (never touches media)."""
+    import shutil
+    import time
+    limit = time.time() - max_age_hours * 3600
+    for folder in Path(tempfile.gettempdir()).glob('NihadSyncCut-*'):
+        try:
+            if folder.is_dir() and folder.stat().st_mtime < limit:
+                shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            pass
+
+
 def build(raw, log=print, review=lambda samples, names: {}, check=lambda: None, progress=lambda *a: None) -> dict:
     """Run a complete job and return a summary for the interface."""
     cfg = validate(raw)
     ffmpeg, probe = locate_tools()
+    clean_stale_temp()
     rate = Fraction(cfg['fps']) if cfg['fps'] != 'auto' else Fraction(25)
     setup = dict(cfg)
     automatic = bool(cfg.get('media_root'))
@@ -249,8 +293,9 @@ def build(raw, log=print, review=lambda samples, names: {}, check=lambda: None, 
     if automatic:
         clips, suggested = discover(Path(cfg['media_root']), outroot.resolve(), probe, rate, skipped, check,
                                     progress, log)
+        clips = apply_roles(clips, cfg.get('roles') or {}, skipped)
         if cfg['mode'] == 'auto':
-            cfg['mode'] = suggested
+            cfg['mode'] = 'podcast' if sum(bool(c.speaker) for c in clips if c.role == 'camera') > 1 else suggested
     else:
         clips = read_manual(cfg['sources'], probe, rate, skipped, check, progress)
     cameras = [c for c in clips if c.role in ('wide', 'camera')]
@@ -300,14 +345,16 @@ def build(raw, log=print, review=lambda samples, names: {}, check=lambda: None, 
                     progress('edit', index, len(analyse), c.path.name)
                     local_speech(c, detector)
                 turns = {}
-                if cfg['mode'] == 'podcast' and not automatic:
-                    # A named camera is a speaker angle. Wide angles remain a fallback.
-                    for c in clips:
-                        if c.role in ('camera', 'mic') and not c.speaker:
-                            c.speaker = c.name
+                if cfg['mode'] == 'podcast':
+                    if not automatic:
+                        # A named camera is a speaker angle. Wide angles remain a fallback.
+                        for c in clips:
+                            if c.role in ('camera', 'mic') and not c.speaker:
+                                c.speaker = c.name
                     speakers = list(dict.fromkeys(c.speaker for c in clips if c.role in ('camera', 'wide') and c.speaker))
-                    turns, voice_map = mixed_analysis(routes, clips, speakers, temp, _voice_chooser(cfg, clips, review),
-                                                      status)
+                    if speakers:  # voices on mixed sound still need telling apart
+                        turns, voice_map = mixed_analysis(routes, clips, speakers, temp,
+                                                          _voice_chooser(cfg, clips, review), status)
                 sequences.append(make_edit(cfg, clips, rate, routes, turns, voice_map))
 
             # 5. Export.

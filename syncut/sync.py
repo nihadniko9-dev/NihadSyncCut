@@ -54,53 +54,61 @@ MAX_DRIFT = 0.0035     # largest clock-speed difference we search for (0.35 %)
 LINE_TOLERANCE = 0.015  # seconds a check window may sit off the fitted line
 
 
-def refinement(a, b, guess: float) -> list[tuple[float, float, float]]:
-    """Check several waveform windows spread over the overlap around a coarse offset.
+def refinement(a, b, guess: float, slope: float = 0.0, longest: float = 1.45,
+               margin: float | None = None) -> list[tuple[float, float, float]]:
+    """Compare waveform windows spread over the overlap, around offset(tb) = guess + slope * tb.
 
-    Long overlaps get more windows and a wider search so drifting clocks are still
-    found. Returns (time in b, refined offset, correlation) for each window with a
-    clear, unique peak.
+    Windows of b are stretched by the expected clock speed so long windows stay
+    sharp on drifting recordings. Returns (time in b, measured offset,
+    correlation) for each window with a clear, unique peak.
     """
     low = max(0, -guess)
     high = min(len(b) / SR, len(a) / SR - guess)
     span = high - low
-    width = min(1.45, span * 0.28)
+    width = min(longest, span * 0.28)
     if width < 0.32:
         return []
     found = []
-    margin = int(min(8.0, 0.10 + MAX_DRIFT * span) * SR)
+    search = int((margin if margin is not None else min(8.0, 0.10 + MAX_DRIFT * span)) * SR)
     n = int(width * SR)
     count = int(np.clip(span / 15, 5, 12))
     for t in np.linspace(low + 0.14, high - width - 0.14, count):
         ib = max(0, int(t * SR))
-        ia = int(round((ib / SR + guess) * SR))
-        lo, hi = max(0, ia - margin), min(len(a), ia + n + margin)
+        ia = int(round((ib / SR * (1 + slope) + guess) * SR))
         y = np.asarray(b[ib:ib + n], dtype='f8')
-        x = np.asarray(a[lo:hi], dtype='f8')
-        if len(y) != n or len(x) < n or np.std(y) < 10:
+        if len(y) != n or np.std(y) < 10:
             continue  # silence: nothing to compare
+        if slope:
+            stretched = int(round(n * (1 + slope)))
+            y = np.interp(np.arange(stretched) / (1 + slope), np.arange(n), y)
+        m = len(y)
+        lo, hi = max(0, ia - search), min(len(a), ia + m + search)
+        x = np.asarray(a[lo:hi], dtype='f8')
+        if len(x) < m:
+            continue
         y -= y.mean()
         x -= x.mean()
         energy_y = np.dot(y, y)
         if energy_y < 1:
             continue
-        cross = xcorr(x, y)[n - 1:len(x)]
+        cross = xcorr(x, y)[m - 1:len(x)]
         squares = np.r_[0.0, np.cumsum(x * x)]
-        corr = np.abs(cross) / np.sqrt(np.maximum(1.0, (squares[n:] - squares[:-n]) * energy_y))
+        corr = np.abs(cross) / np.sqrt(np.maximum(1.0, (squares[m:] - squares[:-m]) * energy_y))
         peak = int(np.argmax(corr))
         rest = corr.copy()
         rest[max(0, peak - 40):peak + 41] = 0
         if corr[peak] > 0.12 and corr[peak] > max(0.04, np.quantile(rest, 0.95)) * 2:
-            found.append((ib / SR, (lo + peak - ib) / SR, float(corr[peak])))
+            # offset expressed for the window start, in b time
+            found.append((ib / SR, (lo + peak) / SR - ib / SR, float(corr[peak])))
     return found
 
 
-def fit_line(checks) -> tuple[float, float, int] | None:
+def fit_line(checks):
     """Robust straight line through (time in b, offset) points.
 
     Every pair of points proposes a line; the one most other points agree with
     wins, then it is refit by least squares on those points. Returns
-    (intercept at b time 0, slope, number of agreeing points).
+    (intercept at b time 0, slope, agreeing checks) or None.
     """
     points = np.array([(c[0], c[1]) for c in checks])
     best = None
@@ -129,14 +137,15 @@ def fit_line(checks) -> tuple[float, float, int] | None:
         slope, intercept = np.polyfit(chosen[:, 0], chosen[:, 1], 1)
     else:
         slope, intercept = 0.0, float(np.median(chosen[:, 1]))
-    return float(intercept), float(slope), int(inliers.sum())
+    return float(intercept), float(slope), [c for c, keep in zip(checks, inliers) if keep]
 
 
 def match(a, b):
     """Where b sits relative to a, or None.
 
-    Returns (offset, score, slope): a_time = offset + b_time * (1 + slope).
-    slope is 0 unless the two clocks measurably run at different speeds.
+    Returns (offset, score, slope, confidence): a_time = offset + b_time * (1 + slope).
+    slope is 0 unless the two clocks measurably run at different speeds; confidence
+    (0-1) says how strongly and consistently the waveform windows agree.
     """
     fa, fb = a.feat, b.feat
     if fa is None or fb is None or min(len(fa), len(fb)) < FEATURE_RATE * 2:
@@ -165,21 +174,26 @@ def match(a, b):
     if best < 0.25 or best - float(runner_up.max()) < 0.065:
         return None  # weak or ambiguous
 
+    # Pass 1: short windows, wide search -> offset and clock speed.
     checks = refinement(a.pcm, b.pcm, guess)
     if len(checks) < 2:
         return None
     line = fit_line(checks)
-    if line is None or line[2] < 2:
+    if line is None or len(line[2]) < 2:
         return None
     intercept, slope, agreeing = line
-    times = [c[0] for c in checks]
+    # Pass 2: long, drift-stretched windows around that line for precision.
+    precise = refinement(a.pcm, b.pcm, intercept, slope, longest=4.0, margin=0.06)
+    refit = fit_line(precise) if len(precise) >= 2 else None
+    if refit and len(refit[2]) >= 2:
+        checks, (intercept, slope, agreeing) = precise, refit
+    confidence = float(np.mean([c[2] for c in agreeing])) * len(agreeing) / len(checks)
+    times = [c[0] for c in agreeing]
     # Only trust a slope seen in 3+ windows that moves the picture by half a frame or more.
-    if agreeing < 3 or abs(slope) * (max(times) - min(times)) < 0.02:
-        values = np.array([c[1] for c in checks])
-        values = values[np.abs(values - (intercept + slope * np.array(times))) < LINE_TOLERANCE]
-        intercept, slope = float(np.median(values)), 0.0
+    if len(agreeing) < 3 or abs(slope) * (max(times) - min(times)) < 0.02:
+        intercept, slope = float(np.median([c[1] for c in agreeing])), 0.0
     offset = intercept + a.audio_lead - b.audio_lead * (1 + slope)
-    return offset, round(best, 3), slope
+    return offset, round(best, 3), slope, round(confidence, 4)
 
 
 class Groups:
@@ -204,13 +218,14 @@ def place(clips, trust_tc: bool, fps, log, *, automatic=False, check=lambda: Non
     links = defaultdict(list)
     matches = []
 
-    def join(a, b, offset, why, factor=1.0):
+    def join(a, b, offset, why, factor=1.0) -> bool:
         """Link b to a where a_time = offset + b_time * factor."""
         if groups.root(a) is groups.root(b):
-            return
+            return False
         groups.join(a, b)
         links[a].append((b, offset, factor, why))
         links[b].append((a, -offset / factor, 1 / factor, why))
+        return True
 
     # The same file used twice (e.g. two channels of one recorder) is trivially in sync.
     by_path = {}
@@ -220,21 +235,32 @@ def place(clips, trust_tc: bool, fps, log, *, automatic=False, check=lambda: Non
         else:
             by_path[c.path] = c
 
-    # Recorders first: they are the most reliable anchors.
+    # The best sound comes first and becomes each group's reference clock.
     ordered = sorted((c for c in clips if not c.reference),
-                     key=lambda c: (c.role != 'master', c.priority, c.role == 'insert', -c.duration))
+                     key=lambda c: (c.role != 'master', c.priority, c.role == 'insert', -round(c.quality / 6),
+                                    -c.duration))
+    # Measure every pair, then build a spanning tree that links each recording straight to
+    # the best microphone it matches (the sound the edit will use), most confident first.
+    # A distant, echoey microphone never becomes everyone's reference.
+    candidates = []
     for idx, a in enumerate(ordered):
         progress('sync', idx + 1, len(ordered), a.path.name)
         for b in ordered[idx + 1:]:
             check()
-            if (not automatic and a.group == b.group) or groups.root(a) is groups.root(b):
+            if (not automatic and a.group == b.group) or a.path == b.path:
                 continue
             result = match(a, b)
             if result:
-                delta, score, slope = result
-                join(a, b, delta, 'Waveform', 1 + slope)
-                matches.append((a.uid, b.uid, delta, score))
+                candidates.append((result[3], a, b, result))
         log(f'Sync {idx + 1}/{len(ordered)} · {a.path.name}')
+    def preference(edge):
+        confidence, a, b, _ = edge
+        best, worst = sorted((round(a.quality / 6), round(b.quality / 6)), reverse=True)
+        return (-best, -worst, -confidence)
+
+    for confidence, a, b, (delta, score, slope, _) in sorted(candidates, key=preference):
+        if join(a, b, delta, 'Waveform', 1 + slope):
+            matches.append((a.uid, b.uid, delta, score))
 
     timed = [c for c in ordered if c.tc_seconds is not None]
     if trust_tc and len(timed) > 1:
@@ -314,8 +340,7 @@ def place(clips, trust_tc: bool, fps, log, *, automatic=False, check=lambda: Non
             base = epoch - zero
         else:
             base = end + (1 if count else 0) - min(local.values())
-        for c in items:
-            c.start = round((base + local[c]) * frame) / frame
+        snap(items, {c: base + local[c] for c in items}, ordered, frame)
         if not automatic and epoch is None and count:
             items[0].warnings.append('No clock relates this recording group to earlier groups; placed after them.')
         end = max(end, max(c.end for c in items))
@@ -328,3 +353,29 @@ def place(clips, trust_tc: bool, fps, log, *, automatic=False, check=lambda: Non
             c.start = round((base + local[c]) * frame) / frame
         end = max(c.end for c in items)
     return matches
+
+
+def snap(items, exact: dict, ordered, frame: float) -> None:
+    """Put clips on whole frames, keeping each within half a frame of its sound anchor.
+
+    Rounding every clip on its own can leave two cameras a full frame apart. The
+    best recordings are rounded first; every other clip is rounded relative to the
+    best-sounding recording it overlaps most, so picture stays tight to the sound
+    the edit uses.
+    """
+    rank = {c: i for i, c in enumerate(ordered)}
+
+    def overlap(a, b):
+        return min(exact[a] + a.duration * a.scale, exact[b] + b.duration * b.scale) - max(exact[a], exact[b])
+
+    def anchor(c):
+        better = [o for o in items if rank.get(o, 1e9) < rank.get(c, 1e9) and o.selected and overlap(o, c) > 0
+                  and round(o.quality / 6) > round(c.quality / 6)]
+        return max(better, key=lambda o: (round(o.quality / 6), overlap(o, c))) if better else None
+
+    for c in sorted(items, key=lambda c: rank.get(c, 1e9)):  # anchors are always placed first
+        a = anchor(c)
+        if a is None:
+            c.start = round(exact[c] * frame) / frame
+        else:
+            c.start = a.start + round((exact[c] - exact[a]) * frame) / frame
