@@ -16,7 +16,7 @@ import numpy as np
 RATE = 48000
 
 
-def performance(seconds: float, seed: int = 7) -> np.ndarray:
+def performance(seconds: float, seed: int = 7, pitch=(95, 260)) -> np.ndarray:
     """Return mono float audio made of voiced 'syllables', breaths and pauses."""
     rng = np.random.default_rng(seed)
     out = np.zeros(int(seconds * RATE), np.float32)
@@ -28,7 +28,7 @@ def performance(seconds: float, seed: int = 7) -> np.ndarray:
         if start + n >= len(out):
             break
         time = np.arange(n) / RATE
-        f0 = rng.uniform(95, 260)
+        f0 = rng.uniform(*pitch)
         voiced = sum(np.sin(2 * np.pi * f0 * k * time) / k for k in range(1, 9))
         breath = rng.normal(0, 0.35, n)
         envelope = np.sin(np.pi * np.arange(n) / n) ** 1.5
@@ -72,29 +72,100 @@ def write_camera(path: Path, audio: np.ndarray, ffmpeg: str, fps: int = 25) -> N
     sound.unlink()
 
 
+def recorded(full: np.ndarray, start: float, length: float, scale: float = 1.0) -> np.ndarray:
+    """What a device whose clock runs `scale` x slower records from `start` on the master clock.
+
+    Clip second tau holds master-clock time start + tau * scale.
+    """
+    tau = np.arange(int(length * RATE)) / RATE
+    clock = (start + tau * scale) * RATE
+    return np.interp(clock, np.arange(len(full)), full).astype(np.float32)
+
+
 @dataclass
 class Shoot:
     root: Path
     starts: dict[str, float]  # file name -> true start on the shared clock
+    turns: list = None        # (start, end, speaker) for podcasts
 
 
-def interview(root: Path, ffmpeg: str) -> Shoot:
-    """A recorder running the whole time and two cameras that roll late."""
+def build(root: Path, ffmpeg: str, plan: dict, sound: dict) -> dict[str, float]:
+    """plan: relative path -> (start, length, colour seed or None, source name, clock scale)."""
     root.mkdir(parents=True, exist_ok=True)
-    full = performance(48)
-    plan = {
-        'Sound/Recorder Master.wav': (0.0, 48.0, None),
-        'Cam A Wide/A001.mov': (4.2, 30.0, 11),
-        'Cam B/B001.mov': (11.6, 28.0, 12),
-    }
     starts = {}
-    for name, (start, length, seed) in plan.items():
+    for name, (start, length, seed, source, scale) in plan.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        piece = full[int(start * RATE):int((start + length) * RATE)]
+        piece = recorded(sound[source], start, length, scale)
         if seed is None:
             write_wav(path, piece)
         else:
             write_camera(path, colour(piece, seed), ffmpeg)
         starts[path.name] = start
-    return Shoot(root, starts)
+    return starts
+
+
+def interview(root: Path, ffmpeg: str) -> Shoot:
+    """A recorder running the whole time and two cameras that roll late."""
+    plan = {
+        'Sound/Recorder Master.wav': (0.0, 48.0, None, 'room', 1.0),
+        'Cam A Wide/A001.mov': (4.2, 30.0, 11, 'room', 1.0),
+        'Cam B/B001.mov': (11.6, 28.0, 12, 'room', 1.0),
+    }
+    return Shoot(root, build(root, ffmpeg, plan, {'room': performance(48)}))
+
+
+def drifting(root: Path, ffmpeg: str, scale: float) -> Shoot:
+    """A long take where the camera clock runs at a different speed from the recorder."""
+    plan = {
+        'Recorder/Master Mix.wav': (0.0, 100.0, None, 'room', 1.0),
+        'Cam A/A001.mov': (3.0, 90.0, 21, 'room', scale),
+    }
+    return Shoot(root, build(root, ffmpeg, plan, {'room': performance(100, seed=3)}))
+
+
+def unmatched(root: Path, ffmpeg: str) -> Shoot:
+    """One camera recorded something else entirely (no shared sound)."""
+    plan = {
+        'Sound/Recorder Master.wav': (0.0, 30.0, None, 'room', 1.0),
+        'Cam A/A001.mov': (2.0, 20.0, 31, 'room', 1.0),
+        'Cam B/B001.mov': (0.0, 15.0, 32, 'elsewhere', 1.0),
+    }
+    sound = {'room': performance(30, seed=5), 'elsewhere': performance(20, seed=99)}
+    return Shoot(root, build(root, ffmpeg, plan, sound))
+
+
+def conversation(seconds: float, seed: int = 4):
+    """Two speakers taking turns. Returns ({speaker: audio}, [(start, end, speaker)])."""
+    rng = np.random.default_rng(seed)
+    voices = {'Sara': performance(seconds, seed=41, pitch=(190, 280)),
+              'Ali': performance(seconds, seed=42, pitch=(85, 130))}
+    tracks = {name: np.zeros_like(audio) for name, audio in voices.items()}
+    turns = []
+    t, speaker = 0.5, 'Sara'
+    while t < seconds - 2:
+        length = min(rng.uniform(4, 8), seconds - 1 - t)
+        a, b = int(t * RATE), int((t + length) * RATE)
+        tracks[speaker][a:b] = voices[speaker][a:b]
+        turns.append((t, t + length, speaker))
+        t += length + rng.uniform(0.3, 0.8)
+        speaker = 'Ali' if speaker == 'Sara' else 'Sara'
+    return tracks, turns
+
+
+def podcast(root: Path, ffmpeg: str) -> Shoot:
+    """Two named mics, two named cameras and a wide, all rolling together."""
+    seconds = 60
+    tracks, turns = conversation(seconds)
+    room = tracks['Sara'] + tracks['Ali']
+    sound = {'room': room,
+             'mic sara': tracks['Sara'] + 0.1 * tracks['Ali'],   # -20 dB bleed
+             'mic ali': tracks['Ali'] + 0.1 * tracks['Sara']}
+    plan = {
+        'Mic Sara.wav': (0.0, seconds, None, 'mic sara', 1.0),
+        'Mic Ali.wav': (0.0, seconds, None, 'mic ali', 1.0),
+        'Cam Sara/S001.mov': (1.0, 57.0, 51, 'room', 1.0),
+        'Cam Ali/L001.mov': (1.5, 57.0, 52, 'room', 1.0),
+        'Wide/W001.mov': (0.5, 58.0, 53, 'room', 1.0),
+    }
+    return Shoot(root, build(root, ffmpeg, plan, sound), turns)

@@ -1,4 +1,4 @@
-from fractions import Fraction
+﻿from fractions import Fraction
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,7 +14,7 @@ from syncut.sync import place
 def test_two_recordings_are_compared_and_synced(automatic):
     sound = Clip(Path('recorder.wav'), 0, 'Recorder', 'master', '', 0, '', 0, 1, duration=12)
     camera = Clip(Path('picture.mov'), int(not automatic), 'Camera', 'camera', '', 0, '', 1, 2, duration=8)
-    with patch('syncut.sync.match', return_value=(1.8, .95, None)) as compare:
+    with patch('syncut.sync.match', return_value=(1.8, .95, 0.0)) as compare:
         edges = place([camera, sound], False, Fraction(25), lambda message: None, automatic=automatic)
     compare.assert_called_once_with(sound, camera)
     assert edges == [(1, 2, 1.8, .95)]

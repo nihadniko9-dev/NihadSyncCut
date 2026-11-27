@@ -50,21 +50,28 @@ def xcorr(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.fft.irfft(np.fft.rfft(a, size, axis=0) * np.fft.rfft(b[::-1], size, axis=0), n=size, axis=0)[:length]
 
 
-def refinement(a, b, guess: float) -> list[tuple[float, float, float]]:
-    """Check up to five waveform windows around a coarse offset.
+MAX_DRIFT = 0.0035     # largest clock-speed difference we search for (0.35 %)
+LINE_TOLERANCE = 0.015  # seconds a check window may sit off the fitted line
 
-    Returns (time in b, refined offset, correlation) for each window that has a
+
+def refinement(a, b, guess: float) -> list[tuple[float, float, float]]:
+    """Check several waveform windows spread over the overlap around a coarse offset.
+
+    Long overlaps get more windows and a wider search so drifting clocks are still
+    found. Returns (time in b, refined offset, correlation) for each window with a
     clear, unique peak.
     """
     low = max(0, -guess)
     high = min(len(b) / SR, len(a) / SR - guess)
-    width = min(1.45, (high - low) * 0.28)
+    span = high - low
+    width = min(1.45, span * 0.28)
     if width < 0.32:
         return []
     found = []
-    margin = int(0.10 * SR)
+    margin = int(min(8.0, 0.10 + MAX_DRIFT * span) * SR)
     n = int(width * SR)
-    for t in np.linspace(low + 0.14, high - width - 0.14, 5):
+    count = int(np.clip(span / 15, 5, 12))
+    for t in np.linspace(low + 0.14, high - width - 0.14, count):
         ib = max(0, int(t * SR))
         ia = int(round((ib / SR + guess) * SR))
         lo, hi = max(0, ia - margin), min(len(a), ia + n + margin)
@@ -88,8 +95,49 @@ def refinement(a, b, guess: float) -> list[tuple[float, float, float]]:
     return found
 
 
+def fit_line(checks) -> tuple[float, float, int] | None:
+    """Robust straight line through (time in b, offset) points.
+
+    Every pair of points proposes a line; the one most other points agree with
+    wins, then it is refit by least squares on those points. Returns
+    (intercept at b time 0, slope, number of agreeing points).
+    """
+    points = np.array([(c[0], c[1]) for c in checks])
+    best = None
+    for i in range(len(points)):
+        for j in range(i, len(points)):
+            if i == j:
+                slope, intercept = 0.0, points[i][1]
+            else:
+                dt = points[j][0] - points[i][0]
+                if dt <= 0:
+                    continue
+                slope = (points[j][1] - points[i][1]) / dt
+                if abs(slope) > MAX_DRIFT:
+                    continue
+                intercept = points[i][1] - slope * points[i][0]
+            residual = np.abs(points[:, 1] - (intercept + slope * points[:, 0]))
+            inliers = residual < LINE_TOLERANCE
+            key = (inliers.sum(), -residual[inliers].sum())
+            if best is None or key > best[0]:
+                best = (key, inliers)
+    if best is None:
+        return None
+    inliers = best[1]
+    chosen = points[inliers]
+    if len(chosen) >= 3 and np.ptp(chosen[:, 0]) > 0:
+        slope, intercept = np.polyfit(chosen[:, 0], chosen[:, 1], 1)
+    else:
+        slope, intercept = 0.0, float(np.median(chosen[:, 1]))
+    return float(intercept), float(slope), int(inliers.sum())
+
+
 def match(a, b):
-    """Offset of b relative to a in seconds, or None. Returns (offset, score, drift or None)."""
+    """Where b sits relative to a, or None.
+
+    Returns (offset, score, slope): a_time = offset + b_time * (1 + slope).
+    slope is 0 unless the two clocks measurably run at different speeds.
+    """
     fa, fb = a.feat, b.feat
     if fa is None or fb is None or min(len(fa), len(fb)) < FEATURE_RATE * 2:
         return None
@@ -120,21 +168,18 @@ def match(a, b):
     checks = refinement(a.pcm, b.pcm, guess)
     if len(checks) < 2:
         return None
-    values = np.array([c[1] for c in checks])
-    center = float(np.median(values))
-    agree = np.abs(values - center) < 0.026
-    if agree.sum() < 2:
+    line = fit_line(checks)
+    if line is None or line[2] < 2:
         return None
-
-    drift = None
-    span = values.max() - values.min()
-    if len(checks) >= 3 and span > 0.034:
-        times = [c[0] for c in checks]
-        slope = np.polyfit(times, values, 1)[0]
-        if abs(slope) * (max(times) - min(times)) > 0.03:
-            drift = span
-    offset = float(np.median(values[agree])) + a.audio_lead - b.audio_lead
-    return offset, round(best, 3), drift
+    intercept, slope, agreeing = line
+    times = [c[0] for c in checks]
+    # Only trust a slope seen in 3+ windows that moves the picture by half a frame or more.
+    if agreeing < 3 or abs(slope) * (max(times) - min(times)) < 0.02:
+        values = np.array([c[1] for c in checks])
+        values = values[np.abs(values - (intercept + slope * np.array(times))) < LINE_TOLERANCE]
+        intercept, slope = float(np.median(values)), 0.0
+    offset = intercept + a.audio_lead - b.audio_lead * (1 + slope)
+    return offset, round(best, 3), slope
 
 
 class Groups:
@@ -159,12 +204,13 @@ def place(clips, trust_tc: bool, fps, log, *, automatic=False, check=lambda: Non
     links = defaultdict(list)
     matches = []
 
-    def join(a, b, offset, why):
+    def join(a, b, offset, why, factor=1.0):
+        """Link b to a where a_time = offset + b_time * factor."""
         if groups.root(a) is groups.root(b):
             return
         groups.join(a, b)
-        links[a].append((b, offset, why))
-        links[b].append((a, -offset, why))
+        links[a].append((b, offset, factor, why))
+        links[b].append((a, -offset / factor, 1 / factor, why))
 
     # The same file used twice (e.g. two channels of one recorder) is trivially in sync.
     by_path = {}
@@ -185,11 +231,9 @@ def place(clips, trust_tc: bool, fps, log, *, automatic=False, check=lambda: Non
                 continue
             result = match(a, b)
             if result:
-                delta, score, drift = result
-                join(a, b, delta, 'Waveform')
+                delta, score, slope = result
+                join(a, b, delta, 'Waveform', 1 + slope)
                 matches.append((a.uid, b.uid, delta, score))
-                if drift:
-                    b.warnings.append(f'Possible audio clock drift ({drift * 1000:.0f} ms). Check the ends.')
         log(f'Sync {idx + 1}/{len(ordered)} · {a.path.name}')
 
     timed = [c for c in ordered if c.tc_seconds is not None]
@@ -210,16 +254,26 @@ def place(clips, trust_tc: bool, fps, log, *, automatic=False, check=lambda: Non
     parts = []  # (clips, local offsets, wall-clock epoch, goes to review tail)
     for items in members.values():
         root = items[0]
+        # clock = local[c] + clip_time * scale[c], with the group's first clip as the reference clock.
         local = {root: 0.0}
+        scale = {root: 1.0}
         why = {root: 'Reference'}
         queue = deque([root])
         while queue:
             a = queue.popleft()
-            for b, delta, tag in links[a]:
+            for b, delta, factor, tag in links[a]:
                 if b not in local:
-                    local[b] = local[a] + delta
+                    local[b] = local[a] + scale[a] * delta
+                    scale[b] = scale[a] * factor
                     why[b] = tag
                     queue.append(b)
+        for c in items:
+            c.scale = scale[c]
+            drift = abs(c.scale - 1) * c.duration
+            if drift >= 0.02:
+                ppm = (c.scale - 1) * 1e6
+                c.warnings.append(f'Clock drift {drift * 1000:.0f} ms over the take ({ppm:+.0f} ppm): corrected at '
+                                  'every cut in the edit; the master sync timeline shows it uncorrected.')
         dates = [c.created - local[c] for c in items if c.created is not None]
         anchors = [c.created - local[c] for c in items if c.created is not None and c.role == 'master']
         epoch = float(np.median(anchors or dates)) if dates else None

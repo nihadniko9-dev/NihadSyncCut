@@ -39,7 +39,7 @@ def sound_routes(clips, automatic: bool = False):
 
 
 def speech_ranges(routes):
-    return merge((max(a, c.start + lo), min(b, c.start + hi))
+    return merge((max(a, c.clock(lo)), min(b, c.clock(hi)))
                  for a, b, sources in routes for c in sources for lo, hi in c.speech)
 
 
@@ -134,6 +134,25 @@ class Sequence:
         self.duration = max(self.duration, end)
 
 
+def resync_step(clip, fps) -> float | None:
+    """Seconds between resync points that keep a drifting clip within half a frame, or None."""
+    drift = abs(clip.scale - 1)
+    if drift < 1e-7:
+        return None
+    return max(1.0, 0.5 / float(fps) / drift)
+
+
+def resync_points(clips, lo: float, hi: float, fps) -> set[float]:
+    """Clock times in (lo, hi) where drifting clips must be re-aligned."""
+    points = set()
+    for c in clips:
+        step = resync_step(c, fps)
+        if step:
+            first, last = max(lo, c.start), min(hi, c.end)
+            points.update(float(t) for t in np.arange(first + step, last, step) if lo < t < hi)
+    return points
+
+
 def add_sounds(seq: Sequence, routes, windows):
     """Lay the routed sound under each (clock start, clock end, sequence frame) window."""
     for lo, hi, dest in windows:
@@ -142,10 +161,12 @@ def add_sounds(seq: Sequence, routes, windows):
             if e <= s:
                 continue
             for c in sources:
-                for ch in c.selected:
-                    tag = c.name + (f' · Ch {ch + 1}' if len(c.channels) > 1 else '')
-                    seq.add(c, dest + seq.frame(s) - seq.frame(lo), dest + seq.frame(e) - seq.frame(lo),
-                            seq.frame(s) - seq.frame(c.start), 'audio', (c.group, ch), tag, ch)
+                edges = sorted({s, e} | resync_points([c], s, e, seq.fps))
+                for x, y in zip(edges, edges[1:]):
+                    for ch in c.selected:
+                        tag = c.name + (f' · Ch {ch + 1}' if len(c.channels) > 1 else '')
+                        seq.add(c, dest + seq.frame(x) - seq.frame(lo), dest + seq.frame(y) - seq.frame(lo),
+                                seq.frame(c.local(x)), 'audio', (c.group, ch), tag, ch)
 
 
 def make_master(name, clips, fps, routes, automatic=False) -> Sequence:
@@ -179,8 +200,9 @@ def make_master(name, clips, fps, routes, automatic=False) -> Sequence:
 
 
 def is_active(time: float, clip) -> bool:
-    i = bisect_right(clip.speech, (time - clip.start, float('inf'))) - 1
-    return i >= 0 and clip.speech[i][1] >= time - clip.start
+    t = clip.local(time)
+    i = bisect_right(clip.speech, (t, float('inf'))) - 1
+    return i >= 0 and clip.speech[i][1] >= t
 
 
 def speaker_at(time, mics, routes, turns, mapping):
@@ -196,7 +218,7 @@ def speaker_at(time, mics, routes, turns, mapping):
     for a, b, sources in routes:
         if a <= time < b:
             clip = sources[0]
-            t = time - clip.start
+            t = clip.local(time)
             spans = turns.get(clip.uid, [])
             i = bisect_right(spans, (t, float('inf'), 10 ** 6, 2.0)) - 1
             if i >= 0 and t < spans[i][1]:
@@ -247,6 +269,81 @@ def programme_spans(cfg, cams, routes, automatic):
     return spans, False
 
 
+# --------------------------------------------------------------------------- podcast switching
+
+SAMPLE = 0.1          # seconds between speaker decisions
+HOLD_PAUSE = 3.0      # pauses shorter than this stay on the current speaker
+SHORT_OVERLAP = 1.0   # brief cross-talk does not cut to the wide
+LEAD = 0.16           # cut to a new speaker a few frames before they start
+
+
+def podcast_turns(lo, hi, mics, routes, turns, mapping, min_hold):
+    """Speaker turns for a clock span: [(start, end, label)].
+
+    label is a speaker name, 'overlap', 'unsure' or 'silence'. Pauses and short
+    interjections are folded into the surrounding turn so the edit only cuts
+    when the conversation actually moves to someone else.
+    """
+    times = np.arange(lo, hi, SAMPLE)
+    if not len(times):
+        return []
+    raw = []
+    for t in times:
+        who, note = speaker_at(min(hi, t + SAMPLE / 2), mics, routes, turns, mapping)
+        raw.append(who or ('overlap' if note == 'Overlap' else 'unsure' if note else None))
+
+    runs = []  # [label, start, end]
+    for t, label in zip(times, raw):
+        if runs and runs[-1][0] == label:
+            runs[-1][2] = min(hi, t + SAMPLE)
+        else:
+            runs.append([label, t, min(hi, t + SAMPLE)])
+
+    def fold(runs, should_fold):
+        """Merge runs matching `should_fold` into the previous run (or the next, at the start)."""
+        result = []
+        for run in runs:
+            if result and should_fold(run):
+                result[-1][2] = run[2]
+            elif result and result[-1][0] == run[0]:
+                result[-1][2] = run[2]
+            else:
+                result.append(list(run))
+        if len(result) > 1 and should_fold(result[0]):
+            result[1][1] = result[0][1]
+            result.pop(0)
+        return result
+
+    length = lambda r: r[2] - r[1]  # noqa: E731
+    runs = [[('silence' if r[0] is None and length(r) >= HOLD_PAUSE else r[0]), r[1], r[2]] for r in runs]
+    runs = fold(runs, lambda r: r[0] is None)
+    runs = fold(runs, lambda r: r[0] == 'overlap' and length(r) < SHORT_OVERLAP)
+    # A speaker change that does not last a minimum shot is an interjection, not a turn.
+    runs = fold(runs, lambda r: length(r) < min_hold)
+    for before, after in zip(runs, runs[1:]):
+        lead = min(LEAD, (before[2] - before[1]) / 2)
+        before[2] -= lead
+        after[1] -= lead
+    return [(a, b, label or 'silence') for label, a, b in runs]
+
+
+def podcast_angle(t, runs, active, current):
+    """Pick the camera for clock time t. Returns (camera, speaker or None, review note)."""
+    label = next((lab for a, b, lab in runs if a <= t < b), 'silence')
+    wide = next((c for c in active if c.role == 'wide'), None)
+    fallback = wide or current or active[0]
+    if label == 'overlap':
+        return fallback, None, 'Overlap'
+    if label == 'unsure':
+        return fallback, None, 'Check speaker'
+    if label == 'silence':
+        return current or fallback, None, ''
+    angle = next((c for c in active if c.speaker and c.speaker == label), None)
+    if angle is None:
+        return fallback, label, 'Angle unavailable · ' + label
+    return angle, label, ''
+
+
 def make_edit(cfg, clips, fps, routes, turns, mapping) -> Sequence:
     podcast = cfg['mode'] == 'podcast'
     seq = Sequence(cfg['name'] + (' · PODCAST' if podcast else ' · PROGRAMME'), fps)
@@ -272,15 +369,13 @@ def make_edit(cfg, clips, fps, routes, turns, mapping) -> Sequence:
         previous = None
         last_switch = -1e12
         prior_note = ''
-        quiet_since = None
-        pending = None
-        pending_since = 0.0
 
-        # Camera start/end boundaries always become cut points; podcasts are evaluated every 0.35 s.
+        # Camera start/end boundaries and drift resyncs are always cut points.
         cuts = {left, right}
         cuts.update(F(v) for c in cams for v in (c.start, c.end) if lo < v < hi)
-        if podcast:
-            cuts.update(range(left, right, max(1, F(0.35))))
+        cuts.update(F(v) for v in resync_points(cams, lo, hi, fps))
+        runs = podcast_turns(lo, hi, mics, routes, turns, mapping, min_hold) if podcast else []
+        cuts.update(F(a) for a, _, _ in runs if lo < a < hi)
         cuts = sorted(cuts)
 
         for s, e in zip(cuts, cuts[1:]):
@@ -289,39 +384,15 @@ def make_edit(cfg, clips, fps, routes, turns, mapping) -> Sequence:
             if not active:
                 previous = None
                 continue
-            wide = next((c for c in active if c.role == 'wide'), None)
-            note, who = '', None
+            current = previous if previous in active else None
             if podcast:
-                who, note = speaker_at(t, mics, routes, turns, mapping)
-            preferred = next((c for c in active if c.speaker and c.speaker == who), None)
-            if preferred is None:
-                if who:
-                    note = 'Angle unavailable · ' + who
-                current = previous if previous in active else None
-                if podcast and (note or not who):
-                    preferred = wide or current or active[0]
-                else:
-                    preferred = current or (wide if automatic else None) or active[0]
-
-            # Short silences keep the current angle for a second.
-            if podcast and not who and not note:
-                if quiet_since is None:
-                    quiet_since = t
-                if previous in active and t - quiet_since < 1.0:
-                    preferred = previous
+                preferred, who, note = podcast_angle(t, runs, active, current)
             else:
-                quiet_since = None
-            # A new speaker must hold for ~0.34 s before we cut to them.
-            if podcast and preferred is not previous and previous in active:
-                if pending is not preferred:
-                    pending, pending_since = preferred, t
-                if t - pending_since < 0.34:
-                    preferred = previous
-            else:
-                pending = None
-            # Respect the minimum shot length.
-            if previous in active and preferred is not previous and (s / rate - last_switch) < min_hold:
-                preferred = previous
+                who, note = None, ''
+                wide = next((c for c in active if c.role == 'wide'), None)
+                preferred = current or (wide if automatic else None) or active[0]
+                if current and preferred is not current and (s / rate - last_switch) < min_hold:
+                    preferred = current
 
             if preferred is not previous:
                 seq.mark(cursor + s - left, preferred.name, who or preferred.role, 'Blue')
@@ -330,7 +401,7 @@ def make_edit(cfg, clips, fps, routes, turns, mapping) -> Sequence:
             if note and note != prior_note:
                 seq.mark(cursor + s - left, note, preferred.name, 'Yellow')
             prior_note = note
-            seq.add(preferred, cursor + s - left, cursor + e - left, s - F(preferred.start), 'video', (0, 0),
+            seq.add(preferred, cursor + s - left, cursor + e - left, F(preferred.local(s / rate)), 'video', (0, 0),
                     'Programme')
         cursor += right - left
 
@@ -343,7 +414,7 @@ def make_edit(cfg, clips, fps, routes, turns, mapping) -> Sequence:
             if e <= s:
                 continue
             used.add(c.uid)
-            seq.add(c, dest + s - F(lo), dest + e - F(lo), s - F(c.start), 'video', (1, c.group), c.name)
+            seq.add(c, dest + s - F(lo), dest + e - F(lo), F(c.local(s / rate)), 'video', (1, c.group), c.name)
             seq.mark(dest + s - F(lo), 'INSERT · ' + c.path.name, c.name, 'Cyan')
 
     extras = sorted((c for c in inserts if c.tail or c.uid not in used), key=lambda x: (x.start, x.uid))

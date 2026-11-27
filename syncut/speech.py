@@ -132,7 +132,7 @@ def level(clip, time: float) -> float:
     """Loudness in dBFS of a clip around a timeline time (±190 ms)."""
     if clip.pcm is None:
         return -100.0
-    i = round((time - clip.start - clip.audio_lead) * SR)
+    i = round((clip.local(time) - clip.audio_lead) * SR)
     n = int(0.19 * SR)
     x = np.asarray(clip.pcm[max(0, i - n):max(0, i + n)], dtype='f4') / 32768
     return 10 * np.log10(np.mean(x * x) + 1e-12) if len(x) else -100.0

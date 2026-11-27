@@ -165,6 +165,7 @@ class Clip:
     feat: object = None     # sync fingerprint
     speech: list = field(default_factory=list)     # (start, end) seconds within the clip
     start: float = 0        # position on the shared clock, seconds
+    scale: float = 1.0      # shared-clock seconds per clip second (clock drift)
     method: str = ''        # how the position was established
     tail: bool = False      # placed in the review area after the programme
     warnings: list = field(default_factory=list)
@@ -174,7 +175,15 @@ class Clip:
 
     @property
     def end(self) -> float:
-        return self.start + self.duration
+        return self.start + self.duration * self.scale
+
+    def clock(self, clip_time: float) -> float:
+        """Clip time -> shared clock."""
+        return self.start + clip_time * self.scale
+
+    def local(self, clock_time: float) -> float:
+        """Shared clock -> clip time."""
+        return (clock_time - self.start) / self.scale
 
     @property
     def is_picture(self) -> bool:

@@ -8,7 +8,9 @@ import json
 import os
 import re
 import tempfile
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from fractions import Fraction
 from pathlib import Path
 
@@ -150,6 +152,37 @@ def read_manual(sources, probe, rate, skipped, check, progress) -> list[Clip]:
     return clips
 
 
+def analyse_audio(clips, ffmpeg, temp, check, progress, workers=None) -> None:
+    """Decode and fingerprint every clip using a small pool of ffmpeg processes."""
+    workers = workers or max(1, min(4, (os.cpu_count() or 2) - 1))
+    done = 0
+    lock = threading.Lock()
+
+    def work(clip):
+        nonlocal done
+        check()
+        try:
+            decode(clip, ffmpeg, temp, check)
+        except (OSError, ValueError) as error:
+            clip.warnings.append('Audio decode: ' + str(error))
+        if clip.pcm is not None:
+            clip.feat = fingerprint(clip.pcm)
+        with lock:
+            done += 1
+            progress('audio', done, len(clips), clip.path.name)
+
+    progress('audio', 0, len(clips), '')
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(work, c) for c in clips]
+        try:
+            for future in as_completed(futures):
+                future.result()
+        except BaseException:
+            for future in futures:
+                future.cancel()
+            raise
+
+
 def _voice_chooser(cfg, clips, review):
     """Wrap the interactive voice review so a saved, unchanged assignment is reused."""
     def choose(samples, names):
@@ -181,7 +214,7 @@ def _sequence_info(seq, file) -> dict:
 
 def _media_entry(c: Clip, rate) -> dict:
     return {'id': c.uid, 'path': str(c.path), 'group': c.name, 'role': c.role, 'speaker': c.speaker,
-            'method': c.method, 'position': round(c.start * float(rate)), 'duration': c.duration,
+            'method': c.method, 'position': round(c.start * float(rate)), 'duration': c.duration, 'scale': c.scale,
             'source_fps': str(c.fps), 'timecode': c.tc, 'date': c.created, 'tail': c.tail,
             'color': PALETTE[c.color][0], 'label': PALETTE[c.color][1], 'warnings': c.warnings,
             'classification': c.classification, 'reference': c.reference}
@@ -242,22 +275,11 @@ def build(raw, log=print, review=lambda samples, names: {}, check=lambda: None, 
         out = Path(stage) / 'job'
         out.mkdir()
         try:
-            # 2. Decode analysis audio.
-            for index, c in enumerate(clips, 1):
+            # 2. Decode analysis audio, several files at once.
+            for c in clips:
                 if not c.width:
                     c.fps = rate
-                check()
-                progress('audio', index, len(clips), c.path.name)
-                if c.reference:
-                    continue
-                try:
-                    decode(c, ffmpeg, temp, check)
-                except InterruptedError:
-                    raise
-                except (OSError, ValueError) as error:
-                    c.warnings.append('Audio decode: ' + str(error))
-                if c.pcm is not None:
-                    c.feat = fingerprint(c.pcm)
+            analyse_audio([c for c in clips if not c.reference], ffmpeg, temp, check, progress)
 
             def status(message):
                 check()
