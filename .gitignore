@@ -5,3 +5,4 @@ SyncCut Results/
 runtime/
 bin/
 models/
+.venv/
