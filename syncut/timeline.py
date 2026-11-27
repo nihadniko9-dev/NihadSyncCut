@@ -215,6 +215,10 @@ def make_master(name, clips, fps, routes, automatic=False) -> Sequence:
     tail = [c for c in clips if c.tail and c.role == 'insert']
     if tail:
         seq.mark(min(seq.frame(c.start) for c in tail), 'INSERTS · REVIEW', 'Unplaced inserts', 'Orange')
+    lone = [c for c in clips if c.tail and c.role in ('camera', 'wide')]
+    if lone:
+        seq.mark(min(seq.frame(c.start) for c in lone), 'UNSYNCED · REVIEW',
+                 'Camera files that matched nothing (tests, other days)', 'Orange')
     body_end = max((c.end for c in clips if not c.tail), default=0)
     add_sounds(seq, routes, [(0, body_end, 0)])
 
@@ -383,7 +387,7 @@ def make_edit(cfg, clips, fps, routes, turns, mapping) -> Sequence:
     F = seq.frame
     rate = float(fps)
     automatic = bool(cfg.get('media_root'))
-    cams = [c for c in clips if c.role in ('wide', 'camera')]
+    cams = [c for c in clips if c.role in ('wide', 'camera') and not c.tail]
     inserts = [c for c in clips if c.role == 'insert']
     mics = [c for c in clips if c.role == 'mic' and not c.tail]
 

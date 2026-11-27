@@ -278,6 +278,7 @@ def place(clips, trust_tc: bool, fps, log, *, automatic=False, check=lambda: Non
         members[groups.root(c)].append(c)
 
     parts = []  # (clips, local offsets, wall-clock epoch, goes to review tail)
+    linked_groups = sum(len(v) > 1 for v in members.values())
     for items in members.values():
         root = items[0]
         # clock = local[c] + clip_time * scale[c], with the group's first clip as the reference clock.
@@ -308,10 +309,15 @@ def place(clips, trust_tc: bool, fps, log, *, automatic=False, check=lambda: Non
 
         inserts_only = all(c.role == 'insert' for c in items)
         no_camera = automatic and all(c.role not in ('camera', 'wide') for c in items)
-        if inserts_only or no_camera:
+        # In a folder of linked recordings, a lone file that matched nothing (a test clip,
+        # a clip from another day) belongs in the review area, not in front of the show.
+        lone = automatic and len(items) == 1 and linked_groups > 0 and len(clips) > 1
+        if inserts_only or no_camera or lone:
             for c in items:
                 c.tail = True
-                if c.role == 'insert':
+                if lone and c.role in ('camera', 'wide'):
+                    c.method = 'No sync match · review'
+                elif c.role == 'insert':
                     c.method = 'Insert review'
                 elif c.reference:
                     c.method = 'Supplemental audio · review'
@@ -327,6 +333,10 @@ def place(clips, trust_tc: bool, fps, log, *, automatic=False, check=lambda: Non
 
     # Recording dates order disconnected sessions; undated groups follow the dated ones.
     body = sorted((p for p in parts if not p[3]), key=lambda p: (p[2] is None, p[2] or 0, -len(p[0])))
+    if automatic and body:  # camera clocks are often wrong: the largest linked group always leads
+        main = max(body, key=lambda p: sum(c.duration for c in p[0]))
+        body.remove(main)
+        body.insert(0, main)
     known = [p[2] + min(p[1].values()) for p in body if p[2] is not None]
     zero = min(known) if known else 0.0
     end = 0.0

@@ -80,3 +80,16 @@ def test_voice_rows_compare_voices_not_microphones():
     both = [(lav, i, i + 1, vec(0)) for i in range(10)] + [(scratch, i, i + 1, vec(5)) for i in range(10)]
     normalised = same_microphone(both)
     assert np.allclose([r[3][:13] for r in normalised], 0)         # each mic's colour removed
+
+
+def test_close_microphone_beats_a_room_microphone_of_equal_loudness():
+    import numpy as np
+    import factory
+    from syncut.media import sound_quality
+    dry = factory.performance(40, seed=9)[::3]                      # 16 kHz
+    rng = np.random.default_rng(1)
+    tail = rng.normal(0, 1, 8000) * np.exp(-np.arange(8000) / 2400)  # ~0.5 s room reverb
+    room = np.convolve(dry, tail)[:len(dry)]
+    room *= np.sqrt(np.mean(dry ** 2) / np.mean(room ** 2))         # same loudness
+    pcm = lambda x: (np.clip(x, -1, 1) * 32767).astype('<i2')
+    assert sound_quality(pcm(dry)) > sound_quality(pcm(room)) + 6
