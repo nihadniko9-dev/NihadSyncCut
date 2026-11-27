@@ -1,11 +1,87 @@
-# Nihad SyncCut
+<p align="center"><img src="packaging/icon.png" width="96" alt=""></p>
 
-Sync multi-camera shoots by their audio and build editable timelines for
-Premiere Pro and DaVinci Resolve. Everything runs locally; original media is
-referenced in place and never re-encoded.
+<h1 align="center">Nihad SyncCut</h1>
 
-> Work in progress: 1.1 is being rebuilt (new interface in Badini Kurdish and
-> English, single-file Windows app, faster and more accurate sync).
+<p align="center">
+Sync multi-camera shoots by their sound and get editable timelines for<br>
+<b>Premiere Pro</b> and <b>DaVinci Resolve</b>. Runs on your PC; originals are never changed.<br>
+<a href="#بادینی">بادینی</a> · <a href="../../releases/latest">Download</a>
+</p>
+
+## What it does
+
+- **Syncs every camera and recorder by audio**: no timecode or clapper needed,
+  works when camera clocks are wrong. Picture lands within half a frame of the sound.
+- **Corrects clock drift** between devices (measured, then fixed at every cut).
+- **Builds timelines**: a master sync timeline with every recording, plus an edit:
+  - **Podcast**: cuts to the close-up of whoever is talking
+    (best with each person's microphone on its own channel or file),
+  - **Interview / programme**: keeps the speech, removes long silences,
+  - **Sync only**.
+- **Imports cleanly**: FCP7 XML for Premiere Pro (bins + timelines) and DaVinci
+  Resolve, or a new Resolve project created directly.
+- **Badini Kurdish and English** interface.
+- **Local only**: nothing is uploaded; analysis files are temporary.
+
+## Install
+
+1. Download `NihadSyncCut-…-win64.zip` from [Releases](../../releases/latest).
+2. Unzip it anywhere and run `NihadSyncCut\NihadSyncCut.exe`.
+
+Windows 10 or 11 (64-bit). Nothing else to install: Python and FFmpeg are inside.
+
+## Use
+
+1. **Choose the shoot folder** (or drag it onto the window). One folder per
+   camera or recorder works best, e.g. `Cam 01`, `Cam 02`, `Sound`.
+2. **Check your cameras**: each card shows a frame from that camera. Set its
+   role (wide, close-up of a person, B-roll / behind the scenes, main sound,
+   a person's microphone) and, for close-ups, who is in the shot.
+3. **Sync and build**. For podcasts recorded on one mixed track, SyncCut plays
+   short voice samples and asks who is who.
+4. **Open the results**: in Premiere, *File › Import* `Premiere_Project.xml`;
+   in Resolve, use *New DaVinci Resolve project* or *File › Import › Timeline*.
+
+Results go to `SyncCut Results` inside the shoot folder: `01_Master_Sync.xml`,
+`02_Editable_Cut.xml`, `Premiere_Project.xml`, `Sync_Report.csv` (how each file
+was placed) and `Setup.json` (drag it onto the EXE to run the same job again
+without the interface).
+
+**Tip for podcasts:** record each person's lav on its own channel (for example
+a DJI Mic in split/stereo mode into the wide camera: host on CH1, guest on CH2)
+and tick *Each channel is a different person's microphone*. Angle switching is
+then automatic and accurate.
+
+---
+
+<div dir="rtl" align="right">
+
+## بادینی
+
+**Nihad SyncCut** کامێرا و مایکێن وێنەگرتنێ ب دەنگێ وان سینک دکەت و تایملاینێن ئامادە بۆ
+**Premiere Pro** و **DaVinci Resolve** چێدکەت. ل سەر کۆمپیوتەرێ تە کار دکەت و فایلێن ئەسلی ناگوهۆڕیت.
+
+### چ دکەت
+- هەمی کامێرا و ڕیکۆردەران ب دەنگی سینک دکەت، پێدڤی ب تایمکۆد یان کلاپێری نینە، و دەمێ دەمژمێرێن کامێرایان خەلەت بن ژی کار دکەت.
+- جیاوازیا دەمژمێرێ دناڤبەرا ئامیران دا دپێڤیت و ل هەر بڕینەکێ چاک دکەت.
+- تایملاینا سینکێ و مۆنتاژەکێ چێدکەت: **پۆدکاست** (دچیتە سەر وی کەسێ دئاخڤیت)، **هەڤپەیڤین / بەرنامە** (ئاخڤتنێ دهێلیت و بێدەنگیێن درێژ ژێ دبەت) یان **تنێ سینک**.
+- ڕووکار ب **بادینی** و **ئینگلیزی** یە.
+
+### دامەزراندن
+فایلا `NihadSyncCut-…-win64.zip` ژ [Releases](../../releases/latest) داگرە، ڤەکە و `NihadSyncCut.exe` ڤەکە.
+چ تشتێن دی پێدڤی نینن.
+
+### بکارئینان
+١. فۆلدەرێ وێنەگرتنێ هەلبژێرە یان بکێشە سەر پەنجەرێ.
+٢. کامێرایێن خۆ بپشکنە: ئەرکێ هەر ئێکێ و ناڤێ کەسێ د وێنەی دا دیار بکە.
+٣. «سینک بکە و تایملاینان چێبکە» بکە.
+٤. ل Premiere: ‏File › Import و `Premiere_Project.xml`. ل Resolve: دوگمەیا «پرۆژەیەکا نوی ل DaVinci Resolve».
+
+**شیرەتەک بۆ پۆدکاستێ:** مایکا هەر کەسەکی ل سەر کەنالەکێ جودا تۆمار بکە (بۆ نموونە پێشکێشکار ل CH1 و میڤان ل CH2)، دا گوهۆڕینا کامێرایان خۆکار و دروست بیت.
+
+</div>
+
+---
 
 ## Development
 
@@ -19,33 +95,33 @@ python -m venv .venv
 
 FFmpeg and FFprobe must be on `PATH` or in a `bin` folder next to the project.
 
-## Build the Windows app
+### Build the Windows app
 
 ```powershell
 .\.venv\Scripts\python -m pip install pyinstaller
 .\.venv\Scripts\python packaging\build.py --ffmpeg-dir C:\path\to\ffmpeg\bin
 ```
 
-This makes `dist\NihadSyncCut\NihadSyncCut.exe` (no Python or FFmpeg needed on
-the target PC; Windows 10/11 already has the WebView2 runtime) and a release zip.
-GitHub Actions builds the same zip with an LGPL FFmpeg on every push, and
-attaches it to a GitHub release for `v*` tags.
+This makes `dist\NihadSyncCut\NihadSyncCut.exe` and a release zip. GitHub Actions
+builds the same zip with an LGPL FFmpeg on every push and attaches it to a
+GitHub release for `v*` tags.
 
-## Layout
+### Layout
 
 | Path | Purpose |
 |---|---|
-| `syncut/discover.py` | Find media and infer camera / mic / recorder roles |
-| `syncut/media.py` | Probe metadata, decode analysis audio |
-| `syncut/sync.py` | Audio fingerprint matching and placement on one clock |
+| `syncut/discover.py`, `syncut/survey.py` | Find media, infer roles, quick scan with thumbnails |
+| `syncut/media.py` | Probe metadata, decode analysis audio, sound quality |
+| `syncut/sync.py` | Audio fingerprints, two-pass refinement with drift, best-microphone linking |
 | `syncut/speech.py` | Speech detection, mic levels, voice grouping |
 | `syncut/timeline.py` | Master sync, programme and podcast timelines |
-| `syncut/export_fcp7.py` | FCP7 XML for Premiere and Resolve |
-| `syncut/export_resolve.py` | Build a Resolve project through its scripting API |
+| `syncut/export_fcp7.py`, `syncut/export_resolve.py` | Premiere / Resolve output |
 | `syncut/engine.py` | The full job pipeline |
-| `syncut/survey.py` | Quick folder scan: sources, roles, thumbnails |
-| `syncut/server.py`, `syncut/desktop.py` | Local server and the app window (WebView2) |
-| `syncut/ui/` | Interface; text in `ui/i18n/ku.json` (Badini) and `en.json` |
-| `syncut/store.py` | Language setting and recent projects (%APPDATA%) |
+| `syncut/server.py`, `syncut/desktop.py`, `syncut/ui/` | Local server, app window, interface (`ui/i18n/ku.json`, `en.json`) |
+| `packaging/` | PyInstaller build, icon, third-party notices |
 | `PremierePanel/` | UXP panel for Premiere Pro 25.6+ |
-| `tests/` | Unit and end-to-end tests with synthetic shoots |
+| `tests/` | Unit and end-to-end tests with generated shoots |
+
+## License
+
+[MIT](LICENSE) © Nihad Jiad Yousef. Bundled third-party software: [THIRD_PARTY.txt](packaging/THIRD_PARTY.txt).
