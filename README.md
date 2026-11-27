@@ -31,6 +31,8 @@ Sync multi-camera shoots by their sound and get editable timelines for<br>
 2. Unzip it anywhere and run `NihadSyncCut\NihadSyncCut.exe`.
 
 Windows 10 or 11 (64-bit). Nothing else to install: Python and FFmpeg are inside.
+The app is not code-signed, so the first time Windows may say *"Windows protected
+your PC"*: click **More info › Run anyway**.
 
 ## Use
 
